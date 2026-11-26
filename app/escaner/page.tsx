@@ -1182,36 +1182,90 @@ function BirthdayPromptModal({ open, value, onChange, onSave, onSkip, saving }: 
   )
 }
 
-function ModalCard({ children, onClick }: { children: React.ReactNode; onClick?: (e: React.MouseEvent) => void }) {
+// Modal de marcación (Obra, Externo, Nocturno, motivo de salida): misma tarjeta para todos.
+function MarcacionModal({ open, onClose, busy, icon, tint, tintBg, title, subtitle, actionLabel, actionDisabled, onAction, children }: {
+  open: boolean; onClose: () => void; busy: boolean
+  icon: React.ReactNode; tint: string; tintBg: string
+  title: string; subtitle: string
+  actionLabel: string; actionDisabled?: boolean; onAction: () => void
+  children: React.ReactNode
+}) {
+  const close = () => { if (!busy) onClose() }
   return (
-    <motion.div
-      className="w-full max-w-sm rounded-3xl p-7 relative"
-      style={{ background: 'var(--surface)', boxShadow: 'var(--shadow-lg)', border: '1.5px solid var(--border)' }}
-      initial={{ scale: 0.93, opacity: 0, y: 12 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.93, opacity: 0, y: 12 }}
-      transition={{ type: 'spring', stiffness: 450, damping: 30 }}
-      onClick={onClick}
-    >
-      {children}
-    </motion.div>
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(15,23,42,0.45)' }}
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+          onClick={close}
+        >
+          <motion.div
+            role="dialog" aria-modal="true" aria-label={title}
+            className="w-full max-w-[420px] rounded-3xl bg-white p-5"
+            style={{ boxShadow: '0 24px 60px rgba(15,23,42,0.18)' }}
+            initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 16 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 shrink-0 rounded-[14px] flex items-center justify-center" style={{ background: tintBg, color: tint }}>
+                {icon}
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-lg font-semibold leading-tight" style={{ color: 'var(--text-1)' }}>{title}</h3>
+                <p className="text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>{subtitle}</p>
+              </div>
+              <button onClick={close} disabled={busy} aria-label="Cerrar" className="-mr-2 -mt-2 w-11 h-11 shrink-0 rounded-full flex items-center justify-center" style={{ color: 'var(--text-3)' }}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="mt-[18px]">{children}</div>
+            <div className="mt-5 grid grid-cols-[1fr_1.5fr] gap-2.5">
+              <button onClick={close} disabled={busy} className="h-[52px] rounded-[14px] border text-sm font-semibold" style={{ borderColor: 'var(--border)', color: 'var(--text-1)' }}>
+                Cancelar
+              </button>
+              <button
+                onClick={onAction}
+                disabled={busy || actionDisabled}
+                className="h-[52px] rounded-[14px] text-sm font-semibold text-white flex items-center justify-center gap-2 disabled:opacity-40 active:scale-[0.98] transition-transform"
+                style={{ background: 'var(--blue)' }}
+              >
+                {busy ? <Loader2 className="animate-spin" size={20} /> : actionLabel}
+              </button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   )
 }
 
-function NoteInput({ value, onChange, placeholder, accentColor, disabled }: {
-  value: string; onChange: (v: string) => void; placeholder: string; accentColor: string; disabled?: boolean
+function NoteInput({ label, value, onChange, placeholder, disabled }: {
+  label: string; value: string; onChange: (v: string) => void; placeholder: string; disabled?: boolean
 }) {
   return (
-    <textarea
-      value={value}
-      onChange={e => onChange(e.target.value)}
-      placeholder={placeholder}
-      disabled={disabled}
-      rows={4}
-      className="w-full rounded-2xl p-4 resize-none outline-none text-sm font-medium transition-all"
-      style={{
-        background: 'var(--surface-2)', border: `1.5px solid ${value ? accentColor + '55' : 'var(--border)'}`,
-        color: 'var(--text-1)', fontFamily: "'Plus Jakarta Sans', sans-serif",
-      }}
-    />
+    <label className="block">
+      <span className="mb-2 block text-sm font-semibold" style={{ color: 'var(--text-1)' }}>{label}</span>
+      <textarea
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        placeholder={placeholder}
+        disabled={disabled}
+        rows={3}
+        className="w-full rounded-[14px] border px-3.5 py-3 resize-none outline-none text-[15px] leading-[21px] focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
+        style={{ background: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text-1)' }}
+      />
+    </label>
+  )
+}
+
+function GpsHint() {
+  return (
+    <div className="mt-3 flex items-center gap-2.5 rounded-xl px-3 py-2.5" style={{ background: 'var(--blue-light)' }}>
+      <LocateFixed size={18} className="shrink-0" style={{ color: 'var(--blue)' }} />
+      <span className="text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>Se registrará tu ubicación GPS y la hora actual.</span>
+    </div>
   )
 }
 
@@ -3013,215 +3067,90 @@ export default function EscanerWeb() {
       {/* ═══════════════════════════════════════════════════════════════════ */}
 
       {/* ── Obra ──────────────────────────────────────────────────────────── */}
-      <AnimatePresence>
-        {showObra && (
-          <motion.div className="fixed inset-0 z-50 flex items-center justify-center p-5"
-            style={{ background: 'rgba(30,27,75,0.45)', backdropFilter: 'blur(10px)' }}
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            onClick={() => { if (!guardando) { setShowObra(false); setNotaTexto('') } }}>
-            <ModalCard onClick={e => e.stopPropagation()}>
-              <div className="flex items-center gap-3 mb-5">
-                <div className="w-12 h-12 rounded-2xl flex items-center justify-center"
-                  style={{ background: 'var(--blue-light)', border: '1.5px solid var(--border-2)' }}>
-                  <HardHat size={24} style={{ color: 'var(--blue)' }} />
-                </div>
-                <div>
-                  <h3 className="font-bold text-base" style={{ color: 'var(--text-1)', fontFamily: 'Sora, sans-serif' }}>Ingreso a Obra</h3>
-                  <p className="text-xs" style={{ color: 'var(--text-3)' }}>Indica el nombre del proyecto</p>
-                </div>
-                <button onClick={() => { if (!guardando) { setShowObra(false); setNotaTexto('') } }} className="ml-auto w-8 h-8 rounded-full flex items-center justify-center" style={{ background: 'var(--surface-2)', color: 'var(--text-3)' }}>
-                  <X size={14} />
-                </button>
-              </div>
-              <NoteInput value={notaTexto} onChange={setNotaTexto} placeholder="Ej. Obra San Isidro, Proyecto BCP..." accentColor="var(--blue)" disabled={guardando} />
-              <div className="flex items-center gap-2 mt-3 mb-5 px-3 py-2 rounded-xl" style={{ background: 'var(--green-light)', border: '1px solid #6EE7B7' }}>
-                <MapPin size={14} style={{ color: 'var(--green)' }} />
-                <span className="text-xs font-semibold" style={{ color: 'var(--green)' }}>Se adjuntará tu GPS actual</span>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <button onClick={() => { setShowObra(false); setNotaTexto('') }} disabled={guardando}
-                  className="py-4 rounded-2xl font-bold text-sm transition-all"
-                  style={{ background: 'var(--surface-2)', color: 'var(--text-2)', border: '1.5px solid var(--border)' }}>
-                  Cancelar
-                </button>
-                <motion.button onClick={() => procesarRemoto('obra', 'Ingreso en')} disabled={guardando}
-                  className="py-4 rounded-2xl font-bold text-sm text-white flex items-center justify-center gap-2"
-                  style={{ background: 'var(--blue)', boxShadow: 'var(--shadow-md)' }}
-                  whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
-                  {guardando ? <Loader2 className="animate-spin" size={18} /> : 'Registrar'}
-                </motion.button>
-              </div>
-            </ModalCard>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
+      <MarcacionModal
+        open={showObra}
+        onClose={() => { setShowObra(false); setNotaTexto('') }}
+        busy={guardando}
+        icon={<HardHat size={24} />} tint="var(--blue)" tintBg="var(--blue-light)"
+        title="Ingreso en obra" subtitle="Marca tu ingreso desde la obra"
+        actionLabel="Registrar ingreso" actionDisabled={!notaTexto.trim()}
+        onAction={() => procesarRemoto('obra', 'Ingreso en')}
+      >
+        <NoteInput label="Obra o proyecto" value={notaTexto} onChange={setNotaTexto} placeholder="Ej. Obra San Isidro, Proyecto BCP..." disabled={guardando} />
+        <GpsHint />
+      </MarcacionModal>
 
       {/* ── Externo ───────────────────────────────────────────────────────── */}
-      <AnimatePresence>
-        {showExterno && (
-          <motion.div className="fixed inset-0 z-50 flex items-center justify-center p-5"
-            style={{ background: 'rgba(30,27,75,0.45)', backdropFilter: 'blur(10px)' }}
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            onClick={() => { if (!guardando) { setShowExterno(false); setNotaTexto('') } }}>
-            <ModalCard onClick={e => e.stopPropagation()}>
-              <div className="flex items-center gap-3 mb-5">
-                <div className="w-12 h-12 rounded-2xl flex items-center justify-center"
-                  style={{ background: 'var(--purple-light)', border: '1.5px solid #DDD6FE' }}>
-                  <Store size={24} style={{ color: 'var(--purple)' }} />
-                </div>
-                <div>
-                  <h3 className="font-bold text-base" style={{ color: 'var(--text-1)', fontFamily: 'Sora, sans-serif' }}>Diligencia Externa</h3>
-                  <p className="text-xs" style={{ color: 'var(--text-3)' }}>Indica el motivo o lugar</p>
-                </div>
-                <button onClick={() => { if (!guardando) { setShowExterno(false); setNotaTexto('') } }} className="ml-auto w-8 h-8 rounded-full flex items-center justify-center" style={{ background: 'var(--surface-2)', color: 'var(--text-3)' }}>
-                  <X size={14} />
-                </button>
-              </div>
-              <NoteInput value={notaTexto} onChange={setNotaTexto} placeholder="Ej. Cita Essalud, Recojo de EPPs..." accentColor="var(--purple)" disabled={guardando} />
-              <div className="flex items-center gap-2 mt-3 mb-5 px-3 py-2 rounded-xl" style={{ background: 'var(--green-light)', border: '1px solid #6EE7B7' }}>
-                <MapPin size={14} style={{ color: 'var(--green)' }} />
-                <span className="text-xs font-semibold" style={{ color: 'var(--green)' }}>Se adjuntará tu GPS actual</span>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <button onClick={() => { setShowExterno(false); setNotaTexto('') }} disabled={guardando}
-                  className="py-4 rounded-2xl font-bold text-sm transition-all"
-                  style={{ background: 'var(--surface-2)', color: 'var(--text-2)', border: '1.5px solid var(--border)' }}>
-                  Cancelar
-                </button>
-                <motion.button onClick={() => procesarRemoto('externo', 'Marcación Externa')} disabled={guardando}
-                  className="py-4 rounded-2xl font-bold text-sm text-white flex items-center justify-center gap-2"
-                  style={{ background: 'var(--purple)', boxShadow: '0 6px 20px rgba(124,58,237,0.3)' }}
-                  whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
-                  {guardando ? <Loader2 className="animate-spin" size={18} /> : 'Registrar'}
-                </motion.button>
-              </div>
-            </ModalCard>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <MarcacionModal
+        open={showExterno}
+        onClose={() => { setShowExterno(false); setNotaTexto('') }}
+        busy={guardando}
+        icon={<Store size={24} />} tint="var(--purple)" tintBg="var(--purple-light)"
+        title="Marcación externa" subtitle="Gestión, visita o comisión fuera de sede"
+        actionLabel="Registrar ingreso" actionDisabled={!notaTexto.trim()}
+        onAction={() => procesarRemoto('externo', 'Marcación Externa')}
+      >
+        <NoteInput label="Lugar o motivo" value={notaTexto} onChange={setNotaTexto} placeholder="Ej. Cita Essalud, recojo de EPPs..." disabled={guardando} />
+        <GpsHint />
+      </MarcacionModal>
 
       {/* ── Nocturno ──────────────────────────────────────────────────────── */}
-      <AnimatePresence>
-        {showNocturno && (
-          <motion.div className="fixed inset-0 z-50 flex items-center justify-center p-5"
-            style={{ background: 'rgba(30,27,75,0.45)', backdropFilter: 'blur(10px)' }}
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            onClick={() => { if (!guardando) { setShowNocturno(false); setNotaTexto(''); setHoraSeleccionada(null) } }}>
-            <ModalCard onClick={e => e.stopPropagation()}>
-              {/* Header */}
-              <div className="flex items-center gap-3 mb-5">
-                <div className="w-12 h-12 rounded-2xl flex items-center justify-center"
-                  style={{ background: 'var(--amber-light)', border: '1.5px solid #FDE68A' }}>
-                  <Moon size={22} style={{ color: 'var(--amber)' }} />
-                </div>
-                <div>
-                  <h3 className="font-bold text-base" style={{ color: 'var(--text-1)', fontFamily: 'Sora, sans-serif' }}>Turno Nocturno</h3>
-                  <p className="text-xs" style={{ color: 'var(--text-3)' }}>Registro 7 PM – 11 PM · Siempre puntual</p>
-                </div>
-                <button onClick={() => { if (!guardando) { setShowNocturno(false); setNotaTexto(''); setHoraSeleccionada(null) } }}
-                  className="ml-auto w-8 h-8 rounded-full flex items-center justify-center" style={{ background: 'var(--surface-2)', color: 'var(--text-3)' }}>
-                  <X size={14} />
-                </button>
-              </div>
-
-              {/* Hour selector */}
-              <p className="text-xs font-bold mb-2" style={{ color: 'var(--text-3)' }}>¿A qué hora entras?</p>
-              <div className="grid grid-cols-5 gap-1.5 mb-5">
-                {HORAS_NOCTURNAS.map(({ hora, label }) => {
-                  const sel = horaSeleccionada === hora
-                  return (
-                    <motion.button
-                      key={hora}
-                      onClick={() => setHoraSeleccionada(hora)}
-                      className="py-2.5 rounded-xl text-xs font-bold transition-all"
-                      style={{
-                        background: sel ? 'var(--amber)' : 'var(--surface-2)',
-                        color:      sel ? 'white' : 'var(--text-2)',
-                        border:     `1.5px solid ${sel ? 'var(--amber)' : 'var(--border)'}`,
-                        boxShadow:  sel ? '0 4px 12px rgba(217,119,6,0.35)' : 'none',
-                      }}
-                      whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
-                    >
-                      {label}
-                    </motion.button>
-                  )
-                })}
-              </div>
-
-              {/* Lugar */}
-              <p className="text-xs font-bold mb-2" style={{ color: 'var(--text-3)' }}>¿En qué obra o lugar trabajas?</p>
-              <NoteInput value={notaTexto} onChange={setNotaTexto} placeholder="Obligatorio: Ej. Obra Callao, Planta Lima..." accentColor="var(--amber)" disabled={guardando} />
-
-              {/* GPS note */}
-              <div className="flex items-center gap-2 mt-3 mb-5 px-3 py-2 rounded-xl" style={{ background: 'var(--green-light)', border: '1px solid #6EE7B7' }}>
-                <MapPin size={14} style={{ color: 'var(--green)' }} />
-                <span className="text-xs font-semibold" style={{ color: 'var(--green)' }}>GPS y hora real quedarán registrados</span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <button onClick={() => { setShowNocturno(false); setNotaTexto(''); setHoraSeleccionada(null) }} disabled={guardando}
-                  className="py-4 rounded-2xl font-bold text-sm transition-all"
-                  style={{ background: 'var(--surface-2)', color: 'var(--text-2)', border: '1.5px solid var(--border)' }}>
-                  Cancelar
-                </button>
-                <motion.button
-                  onClick={procesarNocturno}
-                  disabled={guardando || !horaSeleccionada || !notaTexto.trim()}
-                  className="py-4 rounded-2xl font-bold text-sm text-white flex items-center justify-center gap-2 disabled:opacity-40"
-                  style={{ background: 'var(--amber)', boxShadow: '0 6px 20px rgba(217,119,6,0.35)' }}
-                  whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
-                  {guardando ? <Loader2 className="animate-spin" size={18} /> : <><Moon size={16} /> Registrar</>}
-                </motion.button>
-              </div>
-            </ModalCard>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <MarcacionModal
+        open={showNocturno}
+        onClose={() => { setShowNocturno(false); setNotaTexto(''); setHoraSeleccionada(null) }}
+        busy={guardando}
+        icon={<Moon size={24} />} tint="var(--amber)" tintBg="var(--amber-light)"
+        title="Turno nocturno" subtitle="Ingreso para jornada de noche"
+        actionLabel="Registrar ingreso" actionDisabled={!horaSeleccionada || !notaTexto.trim()}
+        onAction={procesarNocturno}
+      >
+        <span className="mb-2 block text-sm font-semibold" style={{ color: 'var(--text-1)' }}>Hora de ingreso</span>
+        <div className="mb-4 grid grid-cols-5 gap-2" role="radiogroup" aria-label="Hora de ingreso">
+          {HORAS_NOCTURNAS.map(({ hora, label }) => {
+            const sel = horaSeleccionada === hora
+            return (
+              <button
+                key={hora}
+                role="radio" aria-checked={sel}
+                onClick={() => setHoraSeleccionada(hora)}
+                disabled={guardando}
+                className="h-11 rounded-xl border text-[13px] transition-colors"
+                style={{
+                  background:  sel ? 'var(--blue)' : '#FFFFFF',
+                  borderColor: sel ? 'var(--blue)' : 'var(--border)',
+                  color:       sel ? '#FFFFFF' : 'var(--text-1)',
+                  fontWeight:  sel ? 600 : 500,
+                }}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </div>
+        <NoteInput label="Lugar u obra" value={notaTexto} onChange={setNotaTexto} placeholder="Ej. Obra Callao, Planta Lima..." disabled={guardando} />
+        <GpsHint />
+      </MarcacionModal>
 
       {/* ── Nota / Salida remota ──────────────────────────────────────────── */}
-      <AnimatePresence>
-        {showNota && (
-          <motion.div className="fixed inset-0 z-50 flex items-center justify-center p-5"
-            style={{ background: 'rgba(30,27,75,0.45)', backdropFilter: 'blur(10px)' }}
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            onClick={() => { if (!guardando) { setShowNota(false); setIsRemoteExit(false) } }}>
-            <ModalCard onClick={e => e.stopPropagation()}>
-              <div className="flex items-center gap-3 mb-5">
-                <div className="w-12 h-12 rounded-2xl flex items-center justify-center"
-                  style={{ background: isRemoteExit ? 'var(--red-light)' : 'var(--surface-2)', border: `1.5px solid ${isRemoteExit ? '#FCA5A5' : 'var(--border)'}` }}>
-                  {isRemoteExit ? <MapPin size={22} style={{ color: 'var(--red)' }} /> : <Edit3 size={22} style={{ color: 'var(--text-2)' }} />}
-                </div>
-                <div>
-                  <h3 className="font-bold text-base" style={{ color: 'var(--text-1)', fontFamily: 'Sora, sans-serif' }}>
-                    {isRemoteExit ? 'Salida Remota' : 'Añadir Nota'}
-                  </h3>
-                  {isRemoteExit && <p className="text-xs font-bold" style={{ color: 'var(--red)' }}>Estás fuera de la oficina</p>}
-                </div>
-                <button onClick={() => { if (!guardando) { setShowNota(false); setIsRemoteExit(false) } }} className="ml-auto w-8 h-8 rounded-full flex items-center justify-center" style={{ background: 'var(--surface-2)', color: 'var(--text-3)' }}>
-                  <X size={14} />
-                </button>
-              </div>
-              <NoteInput value={notaTexto} onChange={setNotaTexto}
-                placeholder={isRemoteExit ? 'Obligatorio: tu ubicación u obra actual...' : 'Ej: Salida por comisión, malestar físico...'}
-                accentColor={isRemoteExit ? 'var(--red)' : 'var(--blue)'} disabled={guardando} />
-              <div className="grid grid-cols-2 gap-3 mt-5">
-                <button onClick={() => { setShowNota(false); setIsRemoteExit(false) }} disabled={guardando}
-                  className="py-4 rounded-2xl font-bold text-sm"
-                  style={{ background: 'var(--surface-2)', color: 'var(--text-2)', border: '1.5px solid var(--border)' }}>
-                  Cancelar
-                </button>
-                <motion.button onClick={handleGuardarNota} disabled={guardando}
-                  className="py-4 rounded-2xl font-bold text-sm text-white flex items-center justify-center gap-2"
-                  style={{ background: isRemoteExit ? 'var(--red)' : 'var(--blue)', boxShadow: 'var(--shadow-md)' }}
-                  whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
-                  {guardando ? <Loader2 className="animate-spin" size={18} /> : 'Confirmar'}
-                </motion.button>
-              </div>
-            </ModalCard>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <MarcacionModal
+        open={showNota}
+        onClose={() => { setShowNota(false); setIsRemoteExit(false) }}
+        busy={guardando}
+        icon={isRemoteExit ? <MapPin size={24} /> : <Edit3 size={24} />}
+        tint={isRemoteExit ? 'var(--red)' : 'var(--blue)'} tintBg={isRemoteExit ? 'var(--red-light)' : 'var(--blue-light)'}
+        title={isRemoteExit ? 'Salida externa' : 'Motivo de salida'}
+        subtitle={isRemoteExit ? 'Estás fuera de la oficina. Indica desde dónde marcas' : 'Quedará guardado junto a tu asistencia'}
+        actionLabel={isRemoteExit ? 'Registrar salida' : 'Guardar motivo'} actionDisabled={!notaTexto.trim()}
+        onAction={handleGuardarNota}
+      >
+        <NoteInput
+          label={isRemoteExit ? 'Lugar u obra actual' : 'Motivo'}
+          value={notaTexto} onChange={setNotaTexto}
+          placeholder={isRemoteExit ? 'Ej. Obra Callao, oficina del cliente...' : 'Ej. Salida por comisión, malestar físico...'}
+          disabled={guardando}
+        />
+        {isRemoteExit && <GpsHint />}
+      </MarcacionModal>
 
       {/* ── Calendario (Bottom Sheet) ─────────────────────────────────────── */}
       <AnimatePresence>

@@ -710,6 +710,11 @@ function VacacionesPageContent() {
       })
   ), [balances, activeYear])
   const requestsYear = useMemo(() => requests.filter((row) => overlapsYear(row, activeYear)), [requests, activeYear])
+  // Pendientes siempre visibles (aunque sus fechas caigan en otro año) y nunca recortadas por el límite de 12.
+  const liveRequests = useMemo(() => [
+    ...requests.filter((row) => row.estado === 'solicitada'),
+    ...requestsYear.filter((row) => row.estado !== 'solicitada').slice(0, 12),
+  ], [requests, requestsYear])
   const areaSuggestions = useMemo(() => {
     const extras = Array.from(new Set(balances.map((row) => String(row.area || '').trim().toUpperCase()).filter(Boolean)))
     return Array.from(new Set([...preferredAreaOrder, ...extras])).filter(Boolean)
@@ -1426,9 +1431,9 @@ function VacacionesPageContent() {
             <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800"><p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-400">Solicitudes en tiempo real</p></div>
               <div className="max-h-[520px] space-y-3 overflow-y-auto p-4">
-                {requestsYear.length === 0 ? (
+                {liveRequests.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-400 dark:border-slate-700">Aun no hay solicitudes de vacaciones.</div>
-                ) : requestsYear.slice(0, 12).map((item) => (
+                ) : liveRequests.map((item) => (
                   <div key={item.id} className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
                     <div className="flex items-start justify-between gap-3">
                       <div><p className="font-black">{item.trabajador_nombre}</p><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{longDate(item.fecha_inicio)} al {longDate(item.fecha_fin)}</p></div>
