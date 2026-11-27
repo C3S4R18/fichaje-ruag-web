@@ -2,16 +2,15 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
-import { Scanner } from '@yudiel/react-qr-scanner'
 import {
-  MapPin, AlertTriangle, CheckCircle, Loader2, LogOut, History,
+  MapPin, AlertTriangle, Loader2, LogOut, History,
   Edit2, Edit3, X, Trophy, Lock, Map, Calendar, ChevronLeft,
   ChevronRight, ChevronDown, CheckCircle2, HardHat, Store, Moon, Star,
-  PlaneTakeoff, Phone, RefreshCw, Wallet, Menu, Badge, Cloud, CloudOff,
+  PlaneTakeoff, Phone, RefreshCw, Wallet, Menu, Badge, Cloud,
   BookOpen, Camera, FileText, Image as ImageIcon, Send, Stethoscope, Upload,
   Cake, Gift, PartyPopper, UserCog, BarChart3, Hourglass, Compass, Megaphone, Headset,
-  MessageCircle, BadgeCheck, LocateFixed, CloudUpload, Building2, Globe, Timer, Sun, Flame,
-  Zap, Medal, Crown,
+  MessageCircle, BadgeCheck, LocateFixed, Building2, Globe, Timer, Sun, Flame,
+  Zap, Medal, Crown, Check, ScanFace, WifiOff,
 } from 'lucide-react'
 import { format, parseISO, differenceInDays } from 'date-fns'
 import { es } from 'date-fns/locale'
@@ -28,7 +27,7 @@ import OnboardingTour from '@/components/OnboardingTour'
 import PatriaFotocheckOverlay, { isFiestasPatriasMonth } from '@/components/PatriaFotocheckOverlay'
 import CompanyPickerModal, { type CompanyCode } from '@/components/CompanyPickerModal'
 import CountryPickerModal from '@/components/CountryPickerModal'
-import { COUNTRIES, countryOf, localHourMinute, localDateKey as countryDateKey, officeStatusForCountry, DEFAULT_COUNTRY } from '@/utils/countries'
+import { COUNTRIES, countryOf, localHourMinute, localDateKey as countryDateKey, formatHourInCountry, DEFAULT_COUNTRY } from '@/utils/countries'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -340,9 +339,6 @@ const chequearUbicacionOficina = (pos: GeolocationPosition): ChequeoUbicacion =>
   const slack = Math.min(Math.max(accuracy, 0), MAX_PRECISION_SLACK_METROS)
   return { dist, accuracy, dentro: dist - slack <= RADIO_METROS }
 }
-
-const textoFueraDeOficina = ({ dist, accuracy }: ChequeoUbicacion) =>
-  `Estás a ${Math.round(dist)} m de la oficina (precisión ±${Math.round(accuracy)} m).\n¡Acércate para marcar!`
 
 const getInitials = (name: string) => {
   const words = name.trim().split(' ').filter(Boolean)
@@ -1273,7 +1269,6 @@ function GpsHint() {
 
 export default function EscanerWeb() {
   const router = useRouter()
-  const startTimeRef = useRef<number>(Date.now())
 
   // Data
   const [perfil, setPerfil]               = useState<Perfil | null>(null)
@@ -1281,9 +1276,6 @@ export default function EscanerWeb() {
   const [unlockedLogros, setUnlockedLogros] = useState<number[]>([])
   const [isLoading, setIsLoading]         = useState(true)
 
-  // Scanner state
-  const [scanState, setScanState]         = useState<'ESCANEO' | 'CARGANDO' | 'EXITO' | 'ERROR'>('ESCANEO')
-  const [mensaje, setMensaje]             = useState('')
   const [isMarkingExit, setIsMarkingExit] = useState(false)
   const [isOnline, setIsOnline]           = useState(true)
   const [hasPendingOfflineEntry, setHasPendingOfflineEntry] = useState(false)
@@ -1600,8 +1592,6 @@ export default function EscanerWeb() {
 
   // ── Carga inicial ──────────────────────────────────────────────────────────
   useEffect(() => {
-    startTimeRef.current = Date.now()
-
     const cargar = async () => {
       const dni    = store.get('RUAG_DNI')
       const nombre = store.get('RUAG_NOMBRE')
@@ -1867,12 +1857,6 @@ export default function EscanerWeb() {
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
-  const mostrarExito = (msg: string) => { setMensaje(msg); setScanState('EXITO') }
-  const mostrarError = (msg: string) => {
-    setMensaje(msg); setScanState('ERROR')
-    setTimeout(() => setScanState('ESCANEO'), 4000)
-  }
-
   const saveOfflineAttendance = (payload: PendingAttendance['payload']) => {
     const optimistic: Asistencia = {
       id: `offline-${Date.now()}`,
@@ -1892,7 +1876,6 @@ export default function EscanerWeb() {
     setAsistenciaHoy(optimistic)
     setHasPendingOfflineEntry(true)
     setIsOnline(false)
-    setScanState('ESCANEO')
     toast.success('Entrada guardada sin conexion. Se sincronizara automaticamente.')
   }
 
@@ -1927,21 +1910,6 @@ export default function EscanerWeb() {
     }
   }
 
-  const handleOfflineEntry = () => {
-    if (!perfil) return
-    const est = officeStatusForCountry(perfil.pais)
-    saveOfflineAttendance({
-      dni: perfil.dni,
-      nombres_completos: perfil.nombres,
-      area: perfil.area,
-      foto_url: perfil.foto_url,
-      estado_ingreso: est,
-      fecha: countryDateKey(perfil?.pais),
-      hora_ingreso: new Date().toISOString(),
-      notas: 'Entrada offline PWA',
-    })
-  }
-
   const unlockAndAnimate = (ids: number[]) => {
     if (!ids.length) return
     setUnlockedLogros(prev => Array.from(new Set([...prev, ...ids])))
@@ -1949,77 +1917,6 @@ export default function EscanerWeb() {
       const l = TODOS_LOS_LOGROS.find(x => x.id === ids[0])
       if (l) setAchievement(l)
     }, 2500)
-  }
-
-  // ── QR Processing ──────────────────────────────────────────────────────────
-
-  const procesarQR = async (raw: string) => {
-    if (scanState !== 'ESCANEO' || !perfil) return
-    const elapsed = (Date.now() - startTimeRef.current) / 1000
-
-    if (!raw.startsWith('RUAG_INGRESO_')) { mostrarError('Código QR no válido.'); return }
-    const parts = raw.split('_')
-    if (parts.length !== 3) return
-
-    const qrWindow  = parseInt(parts[2])
-    const nowWindow = Math.floor(Date.now() / 10000)
-    if (Math.abs(nowWindow - qrWindow) > 1) {
-      mostrarError('El código QR ha expirado.\nUsa el código actual de la pantalla.'); return
-    }
-
-    setScanState('CARGANDO'); setMensaje('Verificando tu ubicación GPS...')
-
-    try {
-      const pos = await obtenerUbicacion()
-      const ubicacion = chequearUbicacionOficina(pos)
-
-      if (!ubicacion.dentro) {
-        mostrarError(textoFueraDeOficina(ubicacion)); return
-      }
-
-      const { hour: h, minute: m } = localHourMinute(perfil?.pais)
-      const est = officeStatusForCountry(perfil?.pais)
-      const hoy = countryDateKey(perfil?.pais)
-      const nowIso = new Date().toISOString()
-      const payload = {
-        dni: perfil.dni,
-        nombres_completos: perfil.nombres,
-        area: perfil.area,
-        foto_url: perfil.foto_url,
-        estado_ingreso: est,
-        fecha: hoy,
-        hora_ingreso: nowIso,
-        notas: 'Escaner Oficina',
-        pais: perfil.pais ?? DEFAULT_COUNTRY,
-      }
-
-      const { data, error } = await supabase.from('registro_asistencias').insert(payload).select().single()
-      if (error) throw error
-
-      setAsistenciaHoy(data as Asistencia)
-
-      const logros = await evaluarLogrosIngreso(perfil.dni, h, m)
-      if (elapsed <= 8 && await desbloquearLogro(perfil.dni, 7)) logros.push(7)
-
-      mostrarExito('¡INGRESO REGISTRADO!\nUbicación confirmada ✓')
-      unlockAndAnimate(logros)
-    } catch (err: any) {
-      if (err.code === 1) mostrarError('Activa el GPS para registrar asistencia.')
-      else if (isNetworkError(err) && perfil) {
-        const est = officeStatusForCountry(perfil.pais)
-        const nowIso = new Date().toISOString()
-        saveOfflineAttendance({
-          dni: perfil.dni,
-          nombres_completos: perfil.nombres,
-          area: perfil.area,
-          foto_url: perfil.foto_url,
-          estado_ingreso: est,
-          fecha: countryDateKey(perfil?.pais),
-          hora_ingreso: nowIso,
-          notas: 'Escaner Oficina',
-        })
-      } else mostrarError(`Error: ${err.message}`)
-    }
   }
 
   // ── Asistencia Remota (Obra / Externo) ────────────────────────────────────
@@ -2035,11 +1932,11 @@ export default function EscanerWeb() {
       const lon  = pos.coords.longitude
       const dist = calcularDistancia(lat, lon, OBRA_LAT, OBRA_LON)
 
-      // Guard inverso: aquí NO se descuenta la imprecisión. Solo redirigimos al QR
+      // Guard inverso: aquí NO se descuenta la imprecisión. Solo redirigimos al facial
       // cuando la lectura cae dentro sin ayuda, para no bloquear una obra cercana.
       if (tipo === 'obra' && dist <= RADIO_METROS) {
         toast.warning('Estás dentro de la oficina', {
-          description: 'Cierra este modal y escanea el QR de la entrada para marcar tu ingreso normal.',
+          description: 'Cierra este modal y marca tu ingreso en el facial de la entrada.',
           duration: 8000,
         })
         setGuardando(false)
@@ -2436,8 +2333,47 @@ export default function EscanerWeb() {
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
-  const showOfflineFotocheck = Boolean(!asistenciaHoy && !isOnline && perfil)
-  const showScannerView = Boolean(!asistenciaHoy && !showOfflineFotocheck)
+  const showScannerView = !asistenciaHoy
+
+  // El ingreso de oficina lo registra el reloj facial: se espera a que llegue.
+  // Se consulta cada 5 s y solo con la pestaña visible.
+  const [ingresoFacial, setIngresoFacial] = useState<Asistencia | null>(null)
+  useEffect(() => {
+    if (!showScannerView || !isOnline || !perfil?.dni) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const revisar = async () => {
+      if (document.visibilityState === 'visible') {
+        try {
+          const { data } = await supabase.from('registro_asistencias')
+            .select('id, hora_ingreso, estado_ingreso, hora_salida, notas, fecha')
+            .eq('dni', perfil.dni).eq('fecha', countryDateKey(perfil.pais))
+            .order('hora_ingreso', { ascending: false }).limit(1).maybeSingle()
+          if (cancelled) return
+          if (data && !data.hora_salida) {
+            navigator.vibrate?.(40)
+            setIngresoFacial(data as Asistencia)
+            // Deja ver la confirmación un momento antes de pasar al fotocheck.
+            timer = setTimeout(() => { setIngresoFacial(null); setAsistenciaHoy(data as Asistencia) }, 1600)
+            return
+          }
+        } catch { /* sin red: se reintenta */ }
+      }
+      if (!cancelled) timer = setTimeout(revisar, 5000)
+    }
+    void revisar()
+    return () => { cancelled = true; if (timer) clearTimeout(timer) }
+  }, [showScannerView, isOnline, perfil?.dni, perfil?.pais])
+
+  // Reloj de la tarjeta: se actualiza al cambiar el minuto.
+  const [ahora, setAhora] = useState(() => new Date())
+  useEffect(() => {
+    if (!showScannerView) return
+    let t: ReturnType<typeof setTimeout>
+    const tick = () => { setAhora(new Date()); t = setTimeout(tick, 60_000 - (Date.now() % 60_000)) }
+    t = setTimeout(tick, 0)
+    return () => clearTimeout(t)
+  }, [showScannerView])
 
   useEffect(() => {
     if (isLoading || typeof window === 'undefined') return
@@ -2452,29 +2388,27 @@ export default function EscanerWeb() {
     if (showScannerView) {
       runAnime('.anime-scanner-card', {
         opacity: [0, 1],
-        translateY: [18, 0],
-        scale: [0.985, 1],
-        duration: 620,
+        translateY: [8, 0],
+        duration: 260,
         ease: 'out(3)',
       })
       runAnime('.anime-scanner-panel', {
         opacity: [0, 1],
-        translateY: [18, 0],
-        duration: 520,
-        delay: 90,
-        ease: 'outQuad',
+        translateY: [12, 0],
+        duration: 240,
+        delay: 50,
+        ease: 'out(3)',
       })
       runAnime('.anime-scanner-action', {
         opacity: [0, 1],
-        translateY: [16, 0],
-        scale: [0.94, 1],
-        duration: 460,
-        delay: stagger(70),
-        ease: 'outBack',
+        translateY: [8, 0],
+        duration: 220,
+        delay: stagger(40, { start: 80 }),
+        ease: 'out(3)',
       })
     }
 
-    if (showOfflineFotocheck || asistenciaHoy) {
+    if (asistenciaHoy) {
       runAnime('.anime-fotocheck-card', {
         opacity: [0, 1],
         translateY: [20, 0],
@@ -2509,7 +2443,7 @@ export default function EscanerWeb() {
     return () => {
       animations.forEach((animation) => animation.pause())
     }
-  }, [asistenciaHoy?.id, isLoading, perfil?.dni, scanState, showOfflineFotocheck, showScannerView])
+  }, [asistenciaHoy?.id, isLoading, perfil?.dni, showScannerView])
 
   if (isLoading || !perfil) {
     return (
@@ -2544,9 +2478,8 @@ export default function EscanerWeb() {
   const profilePhotoSrc = (!isOnline && cachedProfilePhoto) ? cachedProfilePhoto : (perfil.foto_url || cachedProfilePhoto)
   const isPuntual   = asistenciaHoy?.estado_ingreso === 'PUNTUAL'
   const isPendingLocal = Boolean(asistenciaHoy && (asistenciaHoy.id.startsWith('offline-') || hasPendingOfflineEntry))
-  const cardIsOfflineOnly = showOfflineFotocheck && !asistenciaHoy
-  const statusColor = cardIsOfflineOnly ? 'var(--amber)' : isPuntual ? 'var(--green)' : 'var(--red)'
-  const statusBg    = cardIsOfflineOnly ? 'var(--amber-light)' : isPuntual ? 'var(--green-light)' : 'var(--red-light)'
+  const statusColor = isPuntual ? 'var(--green)' : 'var(--red)'
+  const statusBg    = isPuntual ? 'var(--green-light)' : 'var(--red-light)'
   // Mismas fórmulas que el dashboard "Control estilo Excel" → cifras sincronizadas.
   const balances = derivedVacationBalances(vacacionesSaldo, vacacionesSolicitudes)
   const pendingDisplay   = Math.max(balances.pendientesPeriodo, 0)
@@ -2706,140 +2639,53 @@ export default function EscanerWeb() {
       </motion.div>
 
       {/* ──────────────────────────────────────────────────────────────────── */}
-      {/* VISTA 1: ESCÁNER QR                                                  */}
+      {/* VISTA 1: INGRESO (reloj facial de la oficina)                        */}
       {/* ──────────────────────────────────────────────────────────────────── */}
-      {showScannerView && (
+      {showScannerView && (() => {
+        const { hour: h, minute: m } = localHourMinute(perfil.pais, ahora)
+        const minutosParaTardanza = 9 * 60 + 5 - (h * 60 + m)
+        return (
         <div className="w-full max-w-sm mx-auto flex flex-col min-h-screen px-5 pt-6 pb-4 relative z-10">
 
           {/* Encabezado */}
           <div className="flex items-start justify-between gap-3 mb-5">
             <div className="min-w-0">
               <h1 className="text-2xl font-bold tracking-tight truncate" style={{ color: 'var(--text-1)' }}>Hola, {primerNombre(perfil.nombres)}</h1>
-              <p className="text-sm mt-0.5" style={{ color: 'var(--text-2)' }}>Escanea el código QR de ingreso</p>
+              <p className="text-sm mt-0.5" style={{ color: 'var(--text-2)' }}>{format(ahora, "EEEE d 'de' MMMM", { locale: es }).replace(/^./, (c) => c.toUpperCase())}</p>
             </div>
             <MenuButton onClick={() => setShowSideMenu(true)} alert={hasPendingOfflineEntry ? 'amber' : !isOnline ? 'red' : null} />
           </div>
 
-          {/* Camera box */}
-          <motion.div
-            className="anime-scanner-card relative flex-1 rounded-[28px] overflow-hidden min-h-[320px] max-h-[55vh]"
-            style={{ background: '#0B1220', boxShadow: 'var(--shadow-lg)' }}
-            initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, ease: [0.34, 1.2, 0.64, 1] }}
-          >
-            {scanState === 'ESCANEO' && isOnline && !showTour && (
-              <>
-                <div className="absolute inset-0 z-10">
-                  <Scanner
-                    onScan={r => { if (r?.length) procesarQR(r[0].rawValue) }}
-                    components={{ finder: false }}
-                    styles={{ container: { width: '100%', height: '100%' }, video: { width: '100%', height: '100%', objectFit: 'cover' } }}
-                  />
-                </div>
-                {/* QR frame */}
-                <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
-                  <div className="relative w-56 h-56">
-                    {/* Scanning line */}
-                    <div className="absolute left-0 right-0 h-0.5 z-10"
-                      style={{ background: 'linear-gradient(90deg, transparent, #38BDF8, transparent)', animation: 'scan 2.5s ease-in-out infinite' }} />
-                    {/* Corners */}
-                    {[
-                      'top-0 left-0 border-t-4 border-l-4 rounded-tl-[20px]',
-                      'top-0 right-0 border-t-4 border-r-4 rounded-tr-[20px]',
-                      'bottom-0 left-0 border-b-4 border-l-4 rounded-bl-[20px]',
-                      'bottom-0 right-0 border-b-4 border-r-4 rounded-br-[20px]',
-                    ].map((cls, i) => (
-                      <div key={i} className={`absolute w-10 h-10 ${cls}`} style={{ borderColor: '#FFFFFF' }} />
-                    ))}
-                  </div>
-                </div>
-                {/* Bottom hint */}
-                <div className="absolute bottom-4 left-0 right-0 flex justify-center z-20 pointer-events-none">
-                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full" style={{ background: 'rgba(255,255,255,0.14)', backdropFilter: 'blur(8px)' }}>
-                    <LocateFixed size={14} style={{ color: '#6EE7B7' }} />
-                    <span className="text-white text-xs font-medium">Se verificará tu ubicación</span>
-                  </div>
-                </div>
-              </>
-            )}
-
-            {scanState === 'ESCANEO' && !isOnline && (
-              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-7 text-center"
-                style={{ background: 'var(--surface)' }}>
-                <motion.div
-                  className="w-20 h-20 rounded-[28px] flex items-center justify-center mb-5"
-                  style={{ background: 'rgba(255,255,255,0.88)', color: 'var(--amber)', boxShadow: 'var(--shadow-md)' }}
-                  animate={{ y: [0, -8, 0] }}
-                  transition={{ duration: 2.6, repeat: Infinity, ease: 'easeInOut' }}
-                >
-                  <CloudOff size={34} />
-                </motion.div>
-                <h2 className="text-xl font-bold mb-2" style={{ color: 'var(--text-1)', fontFamily: 'Sora, sans-serif' }}>
-                  Sin conexion
-                </h2>
-                <p className="text-sm font-semibold leading-relaxed mb-5" style={{ color: 'var(--text-3)' }}>
-                  No se mostrara el escaner. Puedes guardar tu entrada en este equipo y se subira sola cuando vuelva internet.
-                </p>
-                <motion.button
-                  onClick={handleOfflineEntry}
-                  className="w-full rounded-2xl py-4 text-white font-bold uppercase tracking-wider"
-                  style={{ background: 'var(--green)' }}
-                  whileTap={{ scale: 0.97 }}
-                >
-                  Guardar entrada offline
-                </motion.button>
-              </div>
-            )}
-
-            {/* States overlay */}
-            <AnimatePresence>
-              {scanState !== 'ESCANEO' && (
-                <motion.div
-                  className="absolute inset-0 z-30 flex flex-col items-center justify-center p-8"
-                  style={{ background: 'rgba(238,242,255,0.97)', backdropFilter: 'blur(12px)' }}
-                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                >
-                  {scanState === 'CARGANDO' && (
-                    <motion.div className="flex flex-col items-center" initial={{ scale: 0.8 }} animate={{ scale: 1 }}>
-                      <div className="w-16 h-16 rounded-2xl flex items-center justify-center mb-4"
-                        style={{ background: 'var(--blue-light)', border: '2px solid var(--border-2)' }}>
-                        <Loader2 className="animate-spin" size={28} style={{ color: 'var(--blue)' }} />
-                      </div>
-                      <p className="font-semibold text-center text-sm" style={{ color: 'var(--text-2)' }}>{mensaje}</p>
-                    </motion.div>
-                  )}
-                  {scanState === 'EXITO' && (
-                    <motion.div className="flex flex-col items-center text-center" initial={{ scale: 0.7 }} animate={{ scale: 1 }} transition={{ type: 'spring', stiffness: 400, damping: 20 }}>
-                      <div className="w-20 h-20 rounded-full flex items-center justify-center mb-4"
-                        style={{ background: 'var(--green-light)', boxShadow: '0 0 40px rgba(5,150,105,0.25)' }}>
-                        <CheckCircle size={44} style={{ color: 'var(--green)' }} />
-                      </div>
-                      <h3 className="font-bold text-lg mb-1" style={{ color: 'var(--text-1)', fontFamily: 'Sora, sans-serif' }}>¡INGRESO EXITOSO!</h3>
-                      <p className="text-sm font-medium whitespace-pre-line" style={{ color: 'var(--text-3)' }}>{mensaje}</p>
-                    </motion.div>
-                  )}
-                  {scanState === 'ERROR' && (
-                    <motion.div className="flex flex-col items-center text-center" initial={{ x: -10 }} animate={{ x: [0, -8, 8, -8, 8, 0] }} transition={{ duration: 0.4 }}>
-                      <div className="w-20 h-20 rounded-full flex items-center justify-center mb-4"
-                        style={{ background: 'var(--red-light)', boxShadow: '0 0 40px rgba(220,38,38,0.2)' }}>
-                        <AlertTriangle size={40} style={{ color: 'var(--red)' }} />
-                      </div>
-                      <h3 className="font-bold text-base mb-1" style={{ color: 'var(--text-1)', fontFamily: 'Sora, sans-serif' }}>ACCESO DENEGADO</h3>
-                      <p className="text-sm font-medium whitespace-pre-line" style={{ color: 'var(--red)' }}>{mensaje}</p>
-                    </motion.div>
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </motion.div>
+          {/* Tarjeta: marca en el facial */}
+          <div className="flex-1 flex items-center">
+            <div
+              className="anime-scanner-card w-full rounded-[28px] border px-6 py-7 flex flex-col items-center text-center"
+              style={{ background: 'var(--surface)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-md)' }}
+            >
+              <FacialGlyph registrado={Boolean(ingresoFacial)} />
+              <p className="mt-5 flex items-baseline gap-1.5" style={{ color: 'var(--text-1)' }}>
+                <span className="text-[44px] font-semibold leading-none tracking-[-0.03em] tabular-nums">{h % 12 || 12}:{String(m).padStart(2, '0')}</span>
+                <span className="text-base font-medium" style={{ color: 'var(--text-2)' }}>{h < 12 ? 'a. m.' : 'p. m.'}</span>
+              </p>
+              <h2 className="mt-3 text-lg font-semibold text-balance" style={{ color: 'var(--text-1)' }}>Marca tu ingreso en el facial</h2>
+              <p className="mt-1.5 text-sm leading-5 text-balance" style={{ color: 'var(--text-2)' }}>
+                Acércate al equipo de la entrada. Tu ingreso aparecerá aquí automáticamente.
+              </p>
+              <IngresoStatusChip
+                ingreso={ingresoFacial}
+                isOnline={isOnline}
+                pais={perfil.pais}
+                detalleEspera={minutosParaTardanza >= 0
+                  ? `Puntual hasta las 9:05 a. m.${minutosParaTardanza <= 60 ? ` · faltan ${minutosParaTardanza} min` : ''}`
+                  : null}
+              />
+            </div>
+          </div>
 
           {/* Bottom panel */}
-          {scanState === 'ESCANEO' && (
-            <motion.div
+          <div
               className="anime-scanner-panel mt-4 rounded-3xl p-4 border"
               style={{ background: 'var(--surface)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-md)' }}
-              initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.2 }}
             >
               <p className="text-base font-semibold" style={{ color: 'var(--text-1)' }}>¿Trabajas fuera de la oficina?</p>
               <p className="text-[13px] mb-3.5" style={{ color: 'var(--text-2)' }}>Marca tu ingreso según dónde estés hoy</p>
@@ -2863,37 +2709,27 @@ export default function EscanerWeb() {
                   </motion.button>
                 ))}
               </div>
-            </motion.div>
-          )}
+          </div>
         </div>
-      )}
+        )
+      })()}
 
       {/* ──────────────────────────────────────────────────────────────────── */}
       {/* VISTA 2: FOTOCHECK DIGITAL                                           */}
       {/* ──────────────────────────────────────────────────────────────────── */}
-      {(asistenciaHoy || showOfflineFotocheck) && (
+      {asistenciaHoy && (
         <div className="w-full max-w-sm mx-auto flex flex-col px-5 pt-6 pb-8 relative z-10 gap-5">
 
           {/* Saludo */}
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-[13px] font-medium" style={{ color: cardIsOfflineOnly ? 'var(--amber)' : 'var(--text-2)' }}>
-                {cardIsOfflineOnly ? 'Sin conexión' : format(new Date(), "EEEE d 'de' MMMM", { locale: es }).replace(/^./, (c) => c.toUpperCase())}
+              <p className="text-[13px] font-medium" style={{ color: 'var(--text-2)' }}>
+                {format(new Date(), "EEEE d 'de' MMMM", { locale: es }).replace(/^./, (c) => c.toUpperCase())}
               </p>
               <h1 className="text-2xl font-bold tracking-tight truncate" style={{ color: 'var(--text-1)' }}>Hola, {primerNombre(perfil.nombres)}</h1>
             </div>
             <MenuButton onClick={() => setShowSideMenu(true)} alert={hasPendingOfflineEntry ? 'amber' : !isOnline ? 'red' : null} />
           </div>
-
-          {cardIsOfflineOnly && (
-            <div className="flex items-center gap-3 rounded-2xl border p-3.5" style={{ background: 'var(--amber-light)', borderColor: 'rgba(217,119,6,0.25)' }}>
-              <CloudOff size={22} style={{ color: 'var(--amber)' }} className="shrink-0" />
-              <div>
-                <p className="text-sm font-semibold" style={{ color: 'var(--text-1)' }}>Estás sin internet</p>
-                <p className="text-xs leading-snug" style={{ color: 'var(--text-2)' }}>Tu ingreso se guarda en este equipo y se sube solo al reconectar.</p>
-              </div>
-            </div>
-          )}
 
           <input type="file" accept="image/*" ref={fileInputRef} onChange={handleFoto} className="hidden" />
 
@@ -2913,9 +2749,7 @@ export default function EscanerWeb() {
                 <p className="text-[15px] font-semibold text-white mt-0.5">{perfil.empresa || 'RUAG'}</p>
               </div>
               <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-white" style={{ background: 'rgba(255,255,255,0.12)' }}>
-                {cardIsOfflineOnly
-                  ? <><CloudOff size={14} style={{ color: '#FCD34D' }} /> Offline</>
-                  : <><BadgeCheck size={14} style={{ color: '#6EE7B7' }} /> Verificado</>}
+                <BadgeCheck size={14} style={{ color: '#6EE7B7' }} /> Verificado
               </span>
             </div>
 
@@ -2992,24 +2826,14 @@ export default function EscanerWeb() {
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-semibold border capitalize"
                   style={{ background: statusBg, color: statusColor, borderColor: 'rgba(15,23,42,0.08)' }}>
                   <span className="w-[7px] h-[7px] rounded-full" style={{ background: statusColor }} />
-                  {isPendingLocal ? 'Pendiente' : cardIsOfflineOnly ? 'Pendiente' : (asistenciaHoy?.estado_ingreso ?? '').toLowerCase()}
+                  {isPendingLocal ? 'Pendiente' : (asistenciaHoy?.estado_ingreso ?? '').toLowerCase()}
                 </span>
               </div>
             </div>
           </motion.div>
 
           {/* Acciones */}
-          {cardIsOfflineOnly ? (
-            <motion.button
-              onClick={handleOfflineEntry}
-              className="anime-fotocheck-action w-full h-14 rounded-2xl flex items-center justify-center gap-2.5 font-semibold text-base text-white"
-              style={{ background: 'var(--green)' }}
-              whileTap={{ scale: 0.98 }}
-            >
-              <CloudUpload size={22} />
-              Registrar entrada sin conexión
-            </motion.button>
-          ) : asistenciaHoy?.hora_salida ? (
+          {asistenciaHoy?.hora_salida ? (
             <motion.div
               className="anime-fotocheck-action rounded-2xl p-4 border"
               style={{ background: 'var(--green-light)', borderColor: 'rgba(5,150,105,0.25)' }}
@@ -3024,7 +2848,7 @@ export default function EscanerWeb() {
               </div>
               {/* Multi-turno: se puede volver a ingresar las veces que haga falta en el día. */}
               <motion.button
-                onClick={() => { setAsistenciaHoy(null); setScanState('ESCANEO') }}
+                onClick={() => setAsistenciaHoy(null)}
                 className="mt-4 w-full h-12 rounded-2xl flex items-center justify-center gap-2 text-sm font-semibold text-white"
                 style={{ background: 'var(--green)' }}
                 whileTap={{ scale: 0.98 }}
@@ -3948,6 +3772,68 @@ export default function EscanerWeb() {
             </motion.div>
           </motion.div>
         )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+function FacialGlyph({ registrado }: { registrado: boolean }) {
+  return (
+    <div
+      className="w-[104px] h-[104px] rounded-[32px] flex items-center justify-center transition-colors duration-200"
+      style={{ background: registrado ? 'var(--green-light)' : 'var(--blue-light)', color: registrado ? 'var(--green)' : 'var(--blue)' }}
+    >
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.span
+          key={registrado ? 'ok' : 'facial'}
+          className="flex"
+          initial={{ opacity: 0, scale: 0.8 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, transition: { duration: 0.1 } }}
+          transition={{ type: 'spring', bounce: 0, duration: 0.35 }}
+        >
+          {registrado
+            ? <Check size={44} strokeWidth={2.5} aria-label="Ingreso registrado" />
+            : <ScanFace size={52} strokeWidth={1.6} aria-hidden />}
+        </motion.span>
+      </AnimatePresence>
+    </div>
+  )
+}
+
+// Chip corto (cabe en una línea a 320 px) + detalle debajo.
+function IngresoStatusChip({ ingreso, isOnline, pais, detalleEspera }: {
+  ingreso: Asistencia | null
+  isOnline: boolean
+  pais?: string | null
+  detalleEspera: string | null
+}) {
+  const estado = ingreso ? 'ok' : !isOnline ? 'offline' : 'espera'
+  const chip = ingreso
+    ? {
+        bg: 'var(--green-light)', fg: 'var(--green)', icon: <CheckCircle2 size={16} className="shrink-0" />, text: 'Ingreso registrado',
+        detalle: `${formatHourInCountry(ingreso.hora_ingreso, pais)} · ${ingreso.estado_ingreso === 'TARDANZA' ? 'Tardanza' : 'Puntual'}`,
+      }
+    : !isOnline
+      ? { bg: 'var(--surface-2)', fg: 'var(--text-2)', icon: <WifiOff size={16} className="shrink-0" />, text: 'Sin conexión', detalle: 'Tu marca del facial aparecerá al volver internet' }
+      : { bg: 'var(--blue-light)', fg: 'var(--blue)', icon: <span className="pulse-dot" aria-hidden />, text: 'Esperando tu marca', detalle: detalleEspera }
+  return (
+    <div className="mt-5 min-h-[58px] flex flex-col items-center" aria-live="polite">
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={estado}
+          className="flex flex-col items-center"
+          initial={{ opacity: 0, scale: 0.96 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, transition: { duration: 0.1 } }}
+          transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+        >
+          <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full px-3.5 py-2 text-[13px] font-semibold" style={{ background: chip.bg, color: chip.fg }}>
+            {chip.icon}
+            {chip.text}
+          </span>
+          {chip.detalle && <span className="mt-2 text-xs text-balance" style={{ color: 'var(--text-3)' }}>{chip.detalle}</span>}
+        </motion.div>
       </AnimatePresence>
     </div>
   )

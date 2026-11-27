@@ -87,13 +87,6 @@ body {
 .scrollbar-hide { scrollbar-width: none; -ms-overflow-style: none; }
 .scrollbar-hide::-webkit-scrollbar { display: none; }
 
-/* QR Scanner line animation */
-@keyframes scan {
-  0%   { top: 8%;  opacity: 0.3; }
-  50%  { opacity: 1; }
-  100% { top: 86%; opacity: 0.3; }
-}
-
 /* Badge float */
 @keyframes float {
   0%, 100% { transform: translateY(0px); }
@@ -164,3 +157,9 @@ body {
 }
 
 input[type="file"], textarea { font-size: 16px; -webkit-appearance: none; }
+
+/* Punto "esperando marca" del ingreso facial: late sin mover la pantalla. */
+.pulse-dot { position: relative; width: 8px; height: 8px; border-radius: 9999px; background: currentColor; flex-shrink: 0; }
+.pulse-dot::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: currentColor; animation: pulse-ring 1.6s cubic-bezier(0.23, 1, 0.32, 1) infinite; }
+@keyframes pulse-ring { from { transform: scale(1); opacity: 0.45; } to { transform: scale(2.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pulse-dot::after { animation: none; } }

@@ -99,7 +99,8 @@ async function registrarMarca(marca: Marca) {
       nombres_completos: perfil.nombres_completos,
       area: perfil.area,
       foto_url: perfil.foto_url,
-      estado_ingreso: officeStatusForCountry(perfil.pais, marca.at),
+      // Reingreso tras marcar salida hoy = puntual (misma regla que la app Android).
+      estado_ingreso: ultimo?.hora_salida ? 'PUNTUAL' : officeStatusForCountry(perfil.pais, marca.at),
       fecha,
       hora_ingreso: marca.at.toISOString(),
       // Mismo origen que el QR de oficina: ranking, dashboard y reportes lo cuentan igual.
