@@ -7,7 +7,7 @@ import { decidirMarcacion, dnisCandidatos, parseAttlog, type Marca } from '@/uti
  * Reloj facial ZKTeco (SenseFace M2F-LR) en modo ADMS.
  * El equipo llama solo a: GET /iclock/cdata (configuración), POST /iclock/cdata?table=ATTLOG (marcas),
  * GET /iclock/getrequest (comandos pendientes) y POST /iclock/devicecmd (respuestas).
- * Solo se aceptan equipos cuyo número de serie esté en ZK_DEVICE_SN (separados por coma).
+ * Solo se aceptan los números de serie autorizados (ver leerPeticion).
  */
 
 const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
@@ -16,7 +16,8 @@ const texto = (body: string, status = 200) => new Response(body, { status, heade
 
 function leerPeticion(req: NextRequest) {
   const sn = req.nextUrl.searchParams.get('SN') ?? ''
-  const seriales = (process.env.ZK_DEVICE_SN ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+  // UFS2261400067 = SenseFace M2F-LR de la oficina. ZK_DEVICE_SN en Vercel reemplaza la lista si se agrega otro equipo.
+  const seriales = (process.env.ZK_DEVICE_SN ?? 'UFS2261400067').split(',').map((s) => s.trim()).filter(Boolean)
   const ruta = (req.nextUrl.pathname.split('/')[2] ?? '').replace(/\.aspx$/i, '')
   if (!seriales.includes(sn)) console.warn(`[zkteco] equipo no autorizado SN=${sn} ${req.method} ${req.nextUrl.pathname}`)
   return { sn, ruta, autorizado: seriales.includes(sn) }
