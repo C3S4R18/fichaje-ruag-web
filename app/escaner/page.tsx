@@ -10,7 +10,7 @@ import {
   BookOpen, Camera, FileText, Image as ImageIcon, Send, Stethoscope, Upload,
   Cake, Gift, PartyPopper, UserCog, BarChart3, Hourglass, Compass, Megaphone, Headset,
   MessageCircle, BadgeCheck, LocateFixed, Building2, Globe, Timer, Sun, Flame,
-  Zap, Medal, Crown, Check, ScanFace, WifiOff,
+  Zap, Medal, Crown, Check, ScanFace, WifiOff, Clock, IdCard, Palmtree, CalendarDays,
 } from 'lucide-react'
 import { format, parseISO, differenceInDays } from 'date-fns'
 import { es } from 'date-fns/locale'
@@ -27,7 +27,7 @@ import OnboardingTour from '@/components/OnboardingTour'
 import PatriaFotocheckOverlay, { isFiestasPatriasMonth } from '@/components/PatriaFotocheckOverlay'
 import CompanyPickerModal, { type CompanyCode } from '@/components/CompanyPickerModal'
 import CountryPickerModal from '@/components/CountryPickerModal'
-import { COUNTRIES, countryOf, localHourMinute, localDateKey as countryDateKey, formatHourInCountry, DEFAULT_COUNTRY } from '@/utils/countries'
+import { COUNTRIES, countryOf, localHourMinute, localDateKey as countryDateKey, formatHourInCountry, timezoneOf, DEFAULT_COUNTRY } from '@/utils/countries'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -2333,13 +2333,16 @@ export default function EscanerWeb() {
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
-  const showScannerView = !asistenciaHoy
+  // Inicio = dashboard siempre; el fotocheck se abre encima con "Ver fotocheck".
+  const [verFotocheck, setVerFotocheck] = useState(false)
+  const showFotocheckView = Boolean(asistenciaHoy && verFotocheck)
+  const showScannerView = !showFotocheckView
+  const entradaAbierta = asistenciaHoy && !asistenciaHoy.hora_salida ? asistenciaHoy : null
 
-  // El ingreso de oficina lo registra el reloj facial: se espera a que llegue.
-  // Se consulta cada 5 s y solo con la pestaña visible.
-  const [ingresoFacial, setIngresoFacial] = useState<Asistencia | null>(null)
+  // El ingreso de oficina lo registra el reloj facial: mientras no haya ingreso abierto
+  // se consulta cada 5 s, solo con la pestaña visible.
   useEffect(() => {
-    if (!showScannerView || !isOnline || !perfil?.dni) return
+    if (entradaAbierta || !isOnline || !perfil?.dni) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const revisar = async () => {
@@ -2352,9 +2355,7 @@ export default function EscanerWeb() {
           if (cancelled) return
           if (data && !data.hora_salida) {
             navigator.vibrate?.(40)
-            setIngresoFacial(data as Asistencia)
-            // Deja ver la confirmación un momento antes de pasar al fotocheck.
-            timer = setTimeout(() => { setIngresoFacial(null); setAsistenciaHoy(data as Asistencia) }, 1600)
+            setAsistenciaHoy(data as Asistencia)
             return
           }
         } catch { /* sin red: se reintenta */ }
@@ -2363,7 +2364,25 @@ export default function EscanerWeb() {
     }
     void revisar()
     return () => { cancelled = true; if (timer) clearTimeout(timer) }
-  }, [showScannerView, isOnline, perfil?.dni, perfil?.pais])
+  }, [entradaAbierta, isOnline, perfil?.dni, perfil?.pais])
+
+  // Tarjetas del inicio: semana, ranking y próximo (se refrescan al cambiar el ingreso de hoy).
+  const [semana, setSemana] = useState<DiaSemana[] | null>(null)
+  const [rankingHoy, setRankingHoy] = useState<{ total: number; posicion: number | null } | null>(null)
+  const [proximos, setProximos] = useState<Proximo[]>([])
+  useEffect(() => {
+    if (!isOnline || !perfil?.dni) return
+    let cancelled = false
+    cargarSemana(perfil.dni, perfil.pais).then((d) => { if (!cancelled) setSemana(d) }).catch((e) => console.error('semana', e))
+    cargarRankingHoy(perfil.dni).then((r) => { if (!cancelled) setRankingHoy(r) }).catch((e) => console.error('ranking', e))
+    return () => { cancelled = true }
+  }, [isOnline, perfil?.dni, perfil?.pais, asistenciaHoy?.id])
+  useEffect(() => {
+    if (!isOnline || !perfil?.dni) return
+    let cancelled = false
+    cargarProximos(perfil.dni, perfil.pais).then((d) => { if (!cancelled) setProximos(d) }).catch((e) => console.error('proximos', e))
+    return () => { cancelled = true }
+  }, [isOnline, perfil?.dni, perfil?.pais])
 
   // Reloj de la tarjeta: se actualiza al cambiar el minuto.
   const [ahora, setAhora] = useState(() => new Date())
@@ -2385,30 +2404,7 @@ export default function EscanerWeb() {
       animations.push(animate(selector, params))
     }
 
-    if (showScannerView) {
-      runAnime('.anime-scanner-card', {
-        opacity: [0, 1],
-        translateY: [8, 0],
-        duration: 260,
-        ease: 'out(3)',
-      })
-      runAnime('.anime-scanner-panel', {
-        opacity: [0, 1],
-        translateY: [12, 0],
-        duration: 240,
-        delay: 50,
-        ease: 'out(3)',
-      })
-      runAnime('.anime-scanner-action', {
-        opacity: [0, 1],
-        translateY: [8, 0],
-        duration: 220,
-        delay: stagger(40, { start: 80 }),
-        ease: 'out(3)',
-      })
-    }
-
-    if (asistenciaHoy) {
+    if (showFotocheckView) {
       runAnime('.anime-fotocheck-card', {
         opacity: [0, 1],
         translateY: [20, 0],
@@ -2443,7 +2439,16 @@ export default function EscanerWeb() {
     return () => {
       animations.forEach((animation) => animation.pause())
     }
-  }, [asistenciaHoy?.id, isLoading, perfil?.dni, showScannerView])
+  }, [asistenciaHoy?.id, isLoading, perfil?.dni, showFotocheckView])
+
+  // Inicio: entrada corta y escalonada (260 ms, sin rebote), solo al aparecer.
+  useEffect(() => {
+    if (isLoading || !showScannerView || typeof window === 'undefined') return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (!document.querySelector('.anime-dash-card')) return
+    const a = animate('.anime-dash-card', { opacity: [0, 1], translateY: [8, 0], duration: 260, delay: stagger(40), ease: 'out(3)' })
+    return () => { a.pause() }
+  }, [isLoading, showScannerView])
 
   if (isLoading || !perfil) {
     return (
@@ -2639,16 +2644,19 @@ export default function EscanerWeb() {
       </motion.div>
 
       {/* ──────────────────────────────────────────────────────────────────── */}
-      {/* VISTA 1: INGRESO (reloj facial de la oficina)                        */}
+      {/* VISTA 1: INICIO (dashboard)                                          */}
       {/* ──────────────────────────────────────────────────────────────────── */}
       {showScannerView && (() => {
         const { hour: h, minute: m } = localHourMinute(perfil.pais, ahora)
         const minutosParaTardanza = 9 * 60 + 5 - (h * 60 + m)
+        const abrirObra = () => { setNotaTexto(''); setShowObra(true) }
+        const abrirExterno = () => { setNotaTexto(''); setShowExterno(true) }
+        const abrirNocturno = () => { setNotaTexto(''); setHoraSeleccionada(null); setShowNocturno(true) }
         return (
-        <div className="w-full max-w-sm mx-auto flex flex-col min-h-screen px-5 pt-6 pb-4 relative z-10">
+        <div className="w-full max-w-sm mx-auto flex flex-col gap-4 min-h-screen px-5 pt-6 pb-8 relative z-10">
 
           {/* Encabezado */}
-          <div className="flex items-start justify-between gap-3 mb-5">
+          <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h1 className="text-2xl font-bold tracking-tight truncate" style={{ color: 'var(--text-1)' }}>Hola, {primerNombre(perfil.nombres)}</h1>
               <p className="text-sm mt-0.5" style={{ color: 'var(--text-2)' }}>{format(ahora, "EEEE d 'de' MMMM", { locale: es }).replace(/^./, (c) => c.toUpperCase())}</p>
@@ -2656,60 +2664,47 @@ export default function EscanerWeb() {
             <MenuButton onClick={() => setShowSideMenu(true)} alert={hasPendingOfflineEntry ? 'amber' : !isOnline ? 'red' : null} />
           </div>
 
-          {/* Tarjeta: marca en el facial */}
-          <div className="flex-1 flex items-center">
-            <div
-              className="anime-scanner-card w-full rounded-[28px] border px-6 py-7 flex flex-col items-center text-center"
-              style={{ background: 'var(--surface)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-md)' }}
-            >
-              <FacialGlyph registrado={Boolean(ingresoFacial)} />
-              <p className="mt-5 flex items-baseline gap-1.5" style={{ color: 'var(--text-1)' }}>
-                <span className="text-[44px] font-semibold leading-none tracking-[-0.03em] tabular-nums">{h % 12 || 12}:{String(m).padStart(2, '0')}</span>
-                <span className="text-base font-medium" style={{ color: 'var(--text-2)' }}>{h < 12 ? 'a. m.' : 'p. m.'}</span>
-              </p>
-              <h2 className="mt-3 text-lg font-semibold text-balance" style={{ color: 'var(--text-1)' }}>Marca tu ingreso en el facial</h2>
-              <p className="mt-1.5 text-sm leading-5 text-balance" style={{ color: 'var(--text-2)' }}>
-                Acércate al equipo de la entrada. Tu ingreso aparecerá aquí automáticamente.
-              </p>
-              <IngresoStatusChip
-                ingreso={ingresoFacial}
-                isOnline={isOnline}
-                pais={perfil.pais}
-                detalleEspera={minutosParaTardanza >= 0
-                  ? `Puntual hasta las 9:05 a. m.${minutosParaTardanza <= 60 ? ` · faltan ${minutosParaTardanza} min` : ''}`
-                  : null}
-              />
-            </div>
+          <HoyCard
+            entrada={entradaAbierta}
+            isOnline={isOnline}
+            pais={perfil.pais}
+            detalleEspera={minutosParaTardanza < 0 ? null
+              : minutosParaTardanza <= 60 ? `Puntual hasta 9:05 · faltan ${minutosParaTardanza} min`
+              : 'Puntual hasta las 9:05 a. m.'}
+            marcandoSalida={isMarkingExit}
+            onObra={abrirObra}
+            onExterno={abrirExterno}
+            onNocturno={abrirNocturno}
+            onVerFotocheck={() => setVerFotocheck(true)}
+            onMarcarSalida={handleSalida}
+          />
+
+          <SemanaCard dias={semana} isOnline={isOnline} onVerHistorial={() => setShowCalendar(true)} />
+
+          <div className="anime-dash-card grid grid-cols-2 gap-3">
+            <DatoTile
+              titulo="Ranking de hoy"
+              icono={<Trophy size={20} />}
+              tinte="#B45309" fondo="var(--amber-light)"
+              valor={!rankingHoy ? '—' : rankingHoy.posicion ? `#${rankingHoy.posicion}` : String(rankingHoy.total)}
+              detalle={!rankingHoy ? (isOnline ? 'cargando…' : 'sin conexión')
+                : rankingHoy.posicion ? `de ${rankingHoy.total} en oficina`
+                : rankingHoy.total === 1 ? 'ya marcó en oficina' : 'ya marcaron en oficina'}
+              onClick={() => router.push('/ranking')}
+            />
+            <DatoTile
+              titulo="Vacaciones"
+              icono={<Palmtree size={20} />}
+              tinte="var(--blue)" fondo="var(--blue-light)"
+              valor={vacacionesSaldo ? String(pendingDisplay) : null}
+              detalle={vacacionesSaldo ? (pendingDisplay === 1 ? 'día pendiente' : 'días pendientes')
+                : loadingVacaciones ? 'cargando…' : !isOnline ? 'sin conexión' : 'Saldo aún no cargado por RRHH'}
+              onClick={() => setShowVacations(true)}
+            />
           </div>
 
-          {/* Bottom panel */}
-          <div
-              className="anime-scanner-panel mt-4 rounded-3xl p-4 border"
-              style={{ background: 'var(--surface)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-md)' }}
-            >
-              <p className="text-base font-semibold" style={{ color: 'var(--text-1)' }}>¿Trabajas fuera de la oficina?</p>
-              <p className="text-[13px] mb-3.5" style={{ color: 'var(--text-2)' }}>Marca tu ingreso según dónde estés hoy</p>
-              <div className="grid grid-cols-3 gap-2.5">
-                {[
-                  { label: 'Obra', icon: <HardHat size={22} />, onClick: () => { setNotaTexto(''); setShowObra(true) } },
-                  { label: 'Externo', icon: <Store size={22} />, onClick: () => { setNotaTexto(''); setShowExterno(true) } },
-                  { label: 'Nocturno', icon: <Moon size={22} />, onClick: () => { setNotaTexto(''); setHoraSeleccionada(null); setShowNocturno(true) } },
-                ].map(btn => (
-                  <motion.button
-                    key={btn.label}
-                    onClick={btn.onClick}
-                    className="anime-scanner-action flex flex-col items-center justify-center py-3.5 rounded-2xl border gap-2"
-                    style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                    whileTap={{ scale: 0.97 }}
-                  >
-                    <span className="w-10 h-10 rounded-xl border flex items-center justify-center" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-1)' }}>
-                      {btn.icon}
-                    </span>
-                    <span className="text-[13px] font-semibold" style={{ color: 'var(--text-1)' }}>{btn.label}</span>
-                  </motion.button>
-                ))}
-              </div>
-          </div>
+          {/* Sin cumpleaños ni feriados cercanos la sección no aparece. */}
+          {proximos.length > 0 && <ProximoCard items={proximos} />}
         </div>
         )
       })()}
@@ -2717,8 +2712,16 @@ export default function EscanerWeb() {
       {/* ──────────────────────────────────────────────────────────────────── */}
       {/* VISTA 2: FOTOCHECK DIGITAL                                           */}
       {/* ──────────────────────────────────────────────────────────────────── */}
-      {asistenciaHoy && (
+      {showFotocheckView && asistenciaHoy && (
         <div className="w-full max-w-sm mx-auto flex flex-col px-5 pt-6 pb-8 relative z-10 gap-5">
+
+          <button
+            onClick={() => setVerFotocheck(false)}
+            className="self-start -mb-2 inline-flex items-center gap-1.5 h-11 pr-3 text-sm font-semibold"
+            style={{ color: 'var(--text-2)' }}
+          >
+            <ChevronLeft size={20} /> Inicio
+          </button>
 
           {/* Saludo */}
           <div className="flex items-start justify-between gap-3">
@@ -2848,7 +2851,7 @@ export default function EscanerWeb() {
               </div>
               {/* Multi-turno: se puede volver a ingresar las veces que haga falta en el día. */}
               <motion.button
-                onClick={() => setAsistenciaHoy(null)}
+                onClick={() => { setAsistenciaHoy(null); setVerFotocheck(false) }}
                 className="mt-4 w-full h-12 rounded-2xl flex items-center justify-center gap-2 text-sm font-semibold text-white"
                 style={{ background: 'var(--green)' }}
                 whileTap={{ scale: 0.98 }}
@@ -3777,64 +3780,340 @@ export default function EscanerWeb() {
   )
 }
 
-function FacialGlyph({ registrado }: { registrado: boolean }) {
+// ── Inicio (dashboard) ──────────────────────────────────────────────────────
+
+type EstadoDia = 'puntual' | 'tardanza' | 'falta' | 'vacaciones' | 'feriado' | 'hoy' | 'futuro' | 'vacio'
+type DiaSemana = { letra: string; fecha: string; estado: EstadoDia; hora?: string }
+type Proximo = { titulo: string; detalle: string; cumple: boolean; dias: number }
+
+const sumarDias = (key: string, n: number) => {
+  const d = new Date(`${key}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
+const horaCorta = (iso: string, pais?: string | null) => {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: timezoneOf(pais), hour: 'numeric', minute: '2-digit', hour12: true }).formatToParts(new Date(iso))
+  return `${parts.find((p) => p.type === 'hour')?.value ?? ''}:${parts.find((p) => p.type === 'minute')?.value ?? ''}`
+}
+
+// "8:52 a. m." (sin cero inicial, igual que Android).
+const horaLarga = (iso: string, pais?: string | null) =>
+  new Intl.DateTimeFormat('es-PE', { timeZone: timezoneOf(pais), hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(iso))
+
+const cargarFeriadosApi = async (desde: string, hasta: string): Promise<{ fecha: string; motivo?: string }[]> =>
+  fetch(`/api/feriados?from=${desde}&to=${hasta}`)
+    .then((r) => (r.ok ? r.json() : { feriados: [] }))
+    .then((j) => j.feriados ?? [])
+    .catch(() => [])
+
+// Misma regla que el Historial: falta = día laboral pasado sin marca, sin vacaciones ni feriado, desde el primer registro.
+async function cargarSemana(dni: string, pais?: string | null): Promise<DiaSemana[]> {
+  const hoy = countryDateKey(pais)
+  const lunes = sumarDias(hoy, -((new Date(`${hoy}T12:00:00Z`).getUTCDay() + 6) % 7))
+  const dias = [0, 1, 2, 3, 4].map((i) => sumarDias(lunes, i))
+  const [marcasR, primeroR, vacR, feriados] = await Promise.all([
+    supabase.from('registro_asistencias').select('fecha, hora_ingreso, estado_ingreso')
+      .eq('dni', dni).gte('fecha', dias[0]).lte('fecha', dias[4]).order('hora_ingreso', { ascending: true }),
+    supabase.from('registro_asistencias').select('fecha').eq('dni', dni).order('hora_ingreso', { ascending: true }).limit(1).maybeSingle(),
+    supabase.from('vacaciones_solicitudes').select('fecha_inicio, fecha_fin')
+      .eq('dni', dni).eq('estado', 'aprobada').lte('fecha_inicio', dias[4]).gte('fecha_fin', dias[0]),
+    cargarFeriadosApi(dias[0], dias[4]),
+  ])
+  if (marcasR.error) throw marcasR.error
+  const marcas = marcasR.data ?? []
+  const primero: string | null = primeroR.data?.fecha ?? null
+  const vacaciones = vacR.data ?? []
+  const feriadosSet = new Set(feriados.map((f) => f.fecha))
+  const letras = ['L', 'M', 'M', 'J', 'V']
+  return dias.map((fecha, i): DiaSemana => {
+    const letra = letras[i]
+    const m = marcas.find((x) => x.fecha === fecha)
+    if (m?.estado_ingreso === 'INASISTENCIA') return { letra, fecha, estado: 'falta' }
+    if (m) return { letra, fecha, estado: m.estado_ingreso === 'TARDANZA' ? 'tardanza' : 'puntual', hora: horaCorta(m.hora_ingreso, pais) }
+    if (vacaciones.some((v) => v.fecha_inicio <= fecha && v.fecha_fin >= fecha)) return { letra, fecha, estado: 'vacaciones' }
+    if (feriadosSet.has(fecha)) return { letra, fecha, estado: 'feriado' }
+    if (fecha === hoy) return { letra, fecha, estado: 'hoy' }
+    if (fecha > hoy) return { letra, fecha, estado: 'futuro' }
+    if (!primero || fecha < primero) return { letra, fecha, estado: 'vacio' }
+    return { letra, fecha, estado: 'falta' }
+  })
+}
+
+// Orden de llegada a la oficina hoy (misma regla que la pantalla Ranking).
+async function cargarRankingHoy(dni: string) {
+  const { data, error } = await supabase.from('registro_asistencias').select('dni, estado_ingreso, notas')
+    .eq('fecha', countryDateKey('PE')).order('hora_ingreso', { ascending: true }).limit(500)
+  if (error) throw error
+  const orden: string[] = []
+  for (const r of data ?? []) {
+    const n = String(r.notas ?? '').trim()
+    if (r.estado_ingreso === 'INASISTENCIA') continue
+    if (n && n !== 'Escaner Oficina' && !n.includes('[OFICINA]')) continue
+    if (!orden.includes(r.dni)) orden.push(r.dni)
+  }
+  const i = orden.indexOf(dni)
+  return { total: orden.length, posicion: i >= 0 ? i + 1 : null }
+}
+
+const nombreLegible = (n: string) => n.trim().toLowerCase().split(/\s+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
+
+const cuandoEs = (dias: number, fecha: string) => {
+  if (dias === 0) return 'Hoy'
+  const texto = format(new Date(`${fecha}T12:00:00`), "EEEE d 'de' MMMM", { locale: es })
+  return dias === 1 ? `Mañana, ${texto}` : texto.replace(/^./, (c) => c.toUpperCase())
+}
+
+// Cumpleaños de compañeros (7 días) y feriados (30 días), lo más cercano primero.
+async function cargarProximos(dni: string, pais?: string | null): Promise<Proximo[]> {
+  const hoy = countryDateKey(pais)
+  const hoyMs = new Date(`${hoy}T12:00:00Z`).getTime()
+  const [perfR, feriados] = await Promise.all([
+    supabase.from('fotocheck_perfiles').select('dni, nombres_completos, area, fecha_cumpleanos').not('fecha_cumpleanos', 'is', null),
+    cargarFeriadosApi(hoy, sumarDias(hoy, 30)),
+  ])
+  const items: Proximo[] = []
+  const anio = Number(hoy.slice(0, 4))
+  for (const p of perfR.data ?? []) {
+    if (p.dni === dni || isInactiveArea(p.area)) continue
+    const [, mes, dia] = String(p.fecha_cumpleanos).slice(0, 10).split('-').map(Number)
+    if (!mes || !dia) continue
+    const diaSeguro = mes === 2 && dia === 29 ? 28 : dia
+    let fecha = `${anio}-${String(mes).padStart(2, '0')}-${String(diaSeguro).padStart(2, '0')}`
+    if (fecha < hoy) fecha = `${anio + 1}${fecha.slice(4)}`
+    const dias = Math.round((new Date(`${fecha}T12:00:00Z`).getTime() - hoyMs) / 86400000)
+    if (dias <= 7) items.push({ titulo: `${dias === 0 ? 'Hoy cumple' : 'Cumpleaños de'} ${nombreLegible(p.nombres_completos)}`, detalle: cuandoEs(dias, fecha), cumple: true, dias })
+  }
+  for (const f of feriados) {
+    const dias = Math.round((new Date(`${f.fecha}T12:00:00Z`).getTime() - hoyMs) / 86400000)
+    const motivo = String(f.motivo ?? '').trim()
+    items.push({ titulo: !motivo || motivo.toLowerCase() === 'feriado' ? 'Feriado' : `Feriado: ${motivo}`, detalle: cuandoEs(dias, f.fecha), cumple: false, dias })
+  }
+  return items.sort((a, b) => a.dias - b.dias).slice(0, 3)
+}
+
+// De dónde viene el ingreso, leído de `notas` (mismo formato que escriben la app, la PWA y el facial).
+const origenIngreso = (notas?: string | null) => {
+  const n = String(notas ?? '').split(' [')[0].trim()
+  if (!n || n.startsWith('Escaner Oficina')) return 'Reloj facial · Oficina'
+  if (n.startsWith('Ingreso en:')) return `Obra · ${n.slice('Ingreso en:'.length).trim()}`
+  if (n.startsWith('Marcación Externa:')) return `Externo · ${n.slice('Marcación Externa:'.length).trim()}`
+  if (n.startsWith('Turno Nocturno')) return `Turno nocturno · ${n.split(':').slice(1).join(':').trim()}`
+  return n
+}
+
+const cardClass = 'anime-dash-card rounded-3xl border p-[18px] flex flex-col gap-3.5'
+const cardStyle = { background: 'var(--surface)', borderColor: 'var(--border)' } as const
+const TEXTO_DETALLE = '#64748B' // gris con contraste suficiente sobre blanco
+
+function HoyFila({ fondo, tinte, icono, children }: { fondo: string; tinte: string; icono: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div
-      className="w-[104px] h-[104px] rounded-[32px] flex items-center justify-center transition-colors duration-200"
-      style={{ background: registrado ? 'var(--green-light)' : 'var(--blue-light)', color: registrado ? 'var(--green)' : 'var(--blue)' }}
-    >
-      <AnimatePresence mode="popLayout" initial={false}>
-        <motion.span
-          key={registrado ? 'ok' : 'facial'}
-          className="flex"
-          initial={{ opacity: 0, scale: 0.8 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, transition: { duration: 0.1 } }}
-          transition={{ type: 'spring', bounce: 0, duration: 0.35 }}
-        >
-          {registrado
-            ? <Check size={44} strokeWidth={2.5} aria-label="Ingreso registrado" />
-            : <ScanFace size={52} strokeWidth={1.6} aria-hidden />}
-        </motion.span>
-      </AnimatePresence>
+    <div className="flex items-center gap-3.5">
+      <span className="w-14 h-14 shrink-0 rounded-[18px] flex items-center justify-center" style={{ background: fondo, color: tinte }}>{icono}</span>
+      <div className="min-w-0">{children}</div>
     </div>
   )
 }
 
-// Chip corto (cabe en una línea a 320 px) + detalle debajo.
-function IngresoStatusChip({ ingreso, isOnline, pais, detalleEspera }: {
-  ingreso: Asistencia | null
+function HoyCard({ entrada, isOnline, pais, detalleEspera, marcandoSalida, onObra, onExterno, onNocturno, onVerFotocheck, onMarcarSalida }: {
+  entrada: Asistencia | null
   isOnline: boolean
   pais?: string | null
   detalleEspera: string | null
+  marcandoSalida: boolean
+  onObra: () => void
+  onExterno: () => void
+  onNocturno: () => void
+  onVerFotocheck: () => void
+  onMarcarSalida: () => void
 }) {
-  const estado = ingreso ? 'ok' : !isOnline ? 'offline' : 'espera'
-  const chip = ingreso
-    ? {
-        bg: 'var(--green-light)', fg: 'var(--green)', icon: <CheckCircle2 size={16} className="shrink-0" />, text: 'Ingreso registrado',
-        detalle: `${formatHourInCountry(ingreso.hora_ingreso, pais)} · ${ingreso.estado_ingreso === 'TARDANZA' ? 'Tardanza' : 'Puntual'}`,
-      }
-    : !isOnline
-      ? { bg: 'var(--surface-2)', fg: 'var(--text-2)', icon: <WifiOff size={16} className="shrink-0" />, text: 'Sin conexión', detalle: 'Tu marca del facial aparecerá al volver internet' }
-      : { bg: 'var(--blue-light)', fg: 'var(--blue)', icon: <span className="pulse-dot" aria-hidden />, text: 'Esperando tu marca', detalle: detalleEspera }
+  const estado = entrada ? 'ok' : !isOnline ? 'offline' : 'espera'
+  const tardanza = entrada?.estado_ingreso === 'TARDANZA'
   return (
-    <div className="mt-5 min-h-[58px] flex flex-col items-center" aria-live="polite">
+    <section className={cardClass} style={cardStyle} aria-live="polite">
+      <p className="text-[11px] font-bold tracking-[0.12em]" style={{ color: TEXTO_DETALLE }}>HOY</p>
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={estado}
-          className="flex flex-col items-center"
-          initial={{ opacity: 0, scale: 0.96 }}
+          className="flex flex-col gap-3.5"
+          initial={{ opacity: 0, scale: 0.97 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, transition: { duration: 0.1 } }}
-          transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+          transition={{ type: 'spring', bounce: 0, duration: 0.3 }}
         >
-          <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full px-3.5 py-2 text-[13px] font-semibold" style={{ background: chip.bg, color: chip.fg }}>
-            {chip.icon}
-            {chip.text}
-          </span>
-          {chip.detalle && <span className="mt-2 text-xs text-balance" style={{ color: 'var(--text-3)' }}>{chip.detalle}</span>}
+          {entrada ? (
+            <>
+              <HoyFila fondo="var(--green-light)" tinte="#047857" icono={<Check size={28} strokeWidth={2.4} aria-hidden />}>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="text-lg font-bold tabular-nums" style={{ color: 'var(--text-1)' }}>Ingreso {horaLarga(entrada.hora_ingreso, pais)}</p>
+                  <span className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                    style={tardanza ? { background: 'var(--amber-light)', color: '#B45309' } : { background: 'var(--green-light)', color: '#047857' }}>
+                    {tardanza ? 'Tardanza' : 'Puntual'}
+                  </span>
+                </div>
+                <p className="text-[13px] truncate" style={{ color: 'var(--text-2)' }}>{origenIngreso(entrada.notas)}</p>
+              </HoyFila>
+              <div className="grid grid-cols-2 gap-2.5">
+                <motion.button
+                  onClick={onVerFotocheck}
+                  className="h-12 rounded-[14px] border flex items-center justify-center gap-2 text-sm font-semibold"
+                  style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-1)' }}
+                  whileTap={{ scale: 0.97 }}
+                >
+                  <IdCard size={18} aria-hidden /> Ver fotocheck
+                </motion.button>
+                <motion.button
+                  onClick={onMarcarSalida}
+                  disabled={marcandoSalida}
+                  className="h-12 rounded-[14px] flex items-center justify-center gap-2 text-sm font-semibold text-white disabled:opacity-60"
+                  style={{ background: 'var(--red)' }}
+                  whileTap={{ scale: 0.97 }}
+                >
+                  {marcandoSalida ? <Loader2 className="animate-spin" size={18} /> : <LogOut size={18} aria-hidden />} Marcar salida
+                </motion.button>
+              </div>
+            </>
+          ) : !isOnline ? (
+            <HoyFila fondo="var(--surface-2)" tinte="var(--text-2)" icono={<WifiOff size={26} aria-hidden />}>
+              <p className="text-base font-semibold" style={{ color: 'var(--text-1)' }}>Sin conexión</p>
+              <p className="text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>Igual puedes marcar en el facial: tu ingreso aparecerá aquí al volver internet.</p>
+            </HoyFila>
+          ) : (
+            <>
+              <HoyFila fondo="var(--blue-light)" tinte="var(--blue)" icono={<ScanFace size={30} strokeWidth={1.7} aria-hidden />}>
+                <p className="text-base font-semibold text-balance" style={{ color: 'var(--text-1)' }}>Marca tu ingreso en el facial</p>
+                <p className="text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>Acércate al equipo de la entrada. Aparecerá aquí al instante.</p>
+              </HoyFila>
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-[7px] text-[13px] font-semibold" style={{ background: 'var(--blue-light)', color: 'var(--blue)' }}>
+                  <span className="pulse-dot" aria-hidden /> Esperando tu marca
+                </span>
+                {detalleEspera && <span className="text-xs text-right" style={{ color: TEXTO_DETALLE }}>{detalleEspera}</span>}
+              </div>
+            </>
+          )}
         </motion.div>
       </AnimatePresence>
-    </div>
+      {!entrada && (
+        <div className="pt-3.5 border-t flex flex-col gap-2.5" style={{ borderColor: 'var(--surface-2)' }}>
+          <p className="text-[13px] font-semibold" style={{ color: 'var(--text-2)' }}>
+            {isOnline ? '¿No estás en la oficina? Marca desde:' : '¿No estás en la oficina? Se sube al reconectar:'}
+          </p>
+          <div className="grid grid-cols-3 gap-2">
+            <FueraPill label="Obra" icono={<HardHat size={16} aria-hidden />} bg="#FFF7ED" borde="#FED7AA" color="#9A3412" onClick={onObra} />
+            <FueraPill label="Externo" icono={<Store size={16} aria-hidden />} bg="#F5F3FF" borde="#DDD6FE" color="#5B21B6" onClick={onExterno} />
+            <FueraPill label="Nocturno" icono={<Moon size={16} aria-hidden />} bg="#EEF2FF" borde="#C7D2FE" color="#3730A3" onClick={onNocturno} />
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function FueraPill({ label, icono, bg, borde, color, onClick }: { label: string; icono: React.ReactNode; bg: string; borde: string; color: string; onClick: () => void }) {
+  return (
+    <motion.button
+      onClick={onClick}
+      className="h-11 rounded-full border flex items-center justify-center gap-1.5 px-2 text-[13px] font-semibold whitespace-nowrap"
+      style={{ background: bg, borderColor: borde, color }}
+      whileTap={{ scale: 0.97 }}
+    >
+      {/* En pantallas muy angostas (<350 px) el ícono no cabe junto a "Nocturno": solo texto. */}
+      <span className="shrink-0 hidden min-[350px]:flex">{icono}</span>{label}
+    </motion.button>
+  )
+}
+
+const ESTILO_DIA: Record<EstadoDia, { bg: string; borde?: string; color: string; etiqueta?: string; desc: string }> = {
+  puntual: { bg: 'var(--green-light)', color: '#047857', desc: 'Puntual' },
+  tardanza: { bg: 'var(--amber-light)', color: '#B45309', desc: 'Tardanza' },
+  falta: { bg: '#FEF2F2', color: '#B91C1C', etiqueta: 'Falta', desc: 'Falta' },
+  vacaciones: { bg: '#F5F3FF', color: '#6D28D9', etiqueta: 'Vacac.', desc: 'Vacaciones' },
+  feriado: { bg: 'var(--surface-2)', color: 'var(--text-2)', etiqueta: 'Feriado', desc: 'Feriado' },
+  hoy: { bg: 'var(--surface)', borde: '2px solid #93C5FD', color: 'var(--blue)', etiqueta: 'Hoy', desc: 'Hoy, sin marca todavía' },
+  futuro: { bg: 'var(--surface)', borde: '1px solid var(--border)', color: TEXTO_DETALLE, etiqueta: '', desc: 'Pendiente' },
+  vacio: { bg: 'var(--bg)', borde: '1px solid var(--border)', color: TEXTO_DETALLE, etiqueta: '—', desc: 'Sin datos' },
+}
+
+function SemanaCard({ dias, isOnline, onVerHistorial }: { dias: DiaSemana[] | null; isOnline: boolean; onVerHistorial: () => void }) {
+  const lista: DiaSemana[] = dias ?? ['L', 'M', 'M', 'J', 'V'].map((letra) => ({ letra, fecha: letra, estado: 'vacio' as const }))
+  const registrados = (dias ?? []).filter((d) => d.estado === 'puntual' || d.estado === 'tardanza').length
+  const puntuales = (dias ?? []).filter((d) => d.estado === 'puntual').length
+  return (
+    <section className={cardClass} style={cardStyle}>
+      <div className="flex items-center justify-between">
+        <p className="text-[15px] font-semibold" style={{ color: 'var(--text-1)' }}>Esta semana</p>
+        <button onClick={onVerHistorial} className="h-9 px-1 text-[13px] font-semibold" style={{ color: 'var(--blue)' }}>Ver historial</button>
+      </div>
+      <div className="grid grid-cols-5 gap-1.5 text-center">
+        {lista.map((d, i) => {
+          const e = ESTILO_DIA[d.estado]
+          const icono = d.estado === 'puntual' ? <Check size={18} strokeWidth={2.5} />
+            : d.estado === 'tardanza' ? <Clock size={18} strokeWidth={2.2} />
+            : d.estado === 'falta' ? <X size={18} strokeWidth={2.5} />
+            : d.estado === 'vacaciones' ? <PlaneTakeoff size={18} />
+            : d.estado === 'feriado' ? <CalendarDays size={18} />
+            : d.estado === 'hoy' ? <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--blue)' }} />
+            : null
+          return (
+            <div key={`${d.fecha}-${i}`} className="flex flex-col items-center gap-1.5">
+              <span className="text-xs" style={{ color: d.estado === 'hoy' ? 'var(--blue)' : TEXTO_DETALLE, fontWeight: d.estado === 'hoy' ? 700 : 600 }}>{d.letra}</span>
+              <span role="img" aria-label={`${e.desc}${d.hora ? ` ${d.hora}` : ''}`} className="w-10 h-10 rounded-full flex items-center justify-center box-border"
+                style={{ background: e.bg, border: e.borde, color: e.color }}>{icono}</span>
+              <span className="text-[11px] tabular-nums h-4" style={{ color: d.estado === 'puntual' ? 'var(--text-2)' : e.color }}>{d.hora ?? e.etiqueta}</span>
+            </div>
+          )
+        })}
+      </div>
+      <p className="pt-3 border-t text-[13px]" style={{ borderColor: 'var(--surface-2)', color: 'var(--text-2)' }}>
+        {!dias ? (isOnline ? 'Cargando tu semana…' : 'Sin conexión: tu semana se verá al volver internet.')
+          : registrados === 0 ? 'Aún no tienes marcas esta semana.'
+          : <><strong style={{ color: 'var(--text-1)' }}>{puntuales} de {registrados}</strong> {registrados === 1 ? 'día' : 'días'} puntual esta semana</>}
+      </p>
+    </section>
+  )
+}
+
+function DatoTile({ titulo, icono, tinte, fondo, valor, detalle, onClick }: {
+  titulo: string; icono: React.ReactNode; tinte: string; fondo: string; valor: string | null; detalle: string; onClick: () => void
+}) {
+  return (
+    <motion.button
+      onClick={onClick}
+      className="rounded-[20px] border p-4 flex flex-col gap-2.5 text-left"
+      style={cardStyle}
+      whileTap={{ scale: 0.98 }}
+    >
+      <span className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: fondo, color: tinte }} aria-hidden>{icono}</span>
+      <span className="text-[13px] font-semibold" style={{ color: 'var(--text-2)' }}>{titulo}</span>
+      {valor !== null ? (
+        <span className="flex items-baseline gap-1.5">
+          <span className="text-[28px] font-bold leading-none tabular-nums" style={{ color: 'var(--text-1)' }}>{valor}</span>
+          <span className="text-xs leading-tight" style={{ color: TEXTO_DETALLE }}>{detalle}</span>
+        </span>
+      ) : (
+        <span className="text-[13px] leading-snug" style={{ color: TEXTO_DETALLE }}>{detalle}</span>
+      )}
+    </motion.button>
+  )
+}
+
+function ProximoCard({ items }: { items: Proximo[] }) {
+  return (
+    <section className={cardClass} style={cardStyle}>
+      <p className="text-[15px] font-semibold" style={{ color: 'var(--text-1)' }}>Próximo</p>
+      {items.map((it, i) => (
+        <div key={i} className="flex items-center gap-3">
+          <span className="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center"
+            style={it.cumple ? { background: '#FDF2F8', color: '#BE185D' } : { background: 'var(--blue-light)', color: 'var(--blue)' }} aria-hidden>
+            {it.cumple ? <Cake size={20} /> : <CalendarDays size={20} />}
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold truncate" style={{ color: 'var(--text-1)' }}>{it.titulo}</p>
+            <p className="text-xs" style={{ color: TEXTO_DETALLE }}>{it.detalle}</p>
+          </div>
+        </div>
+      ))}
+    </section>
   )
 }
