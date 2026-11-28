@@ -6,11 +6,12 @@ import {
   MapPin, AlertTriangle, Loader2, LogOut, History,
   Edit2, Edit3, X, Trophy, Lock, Map, Calendar, ChevronLeft,
   ChevronRight, ChevronDown, CheckCircle2, HardHat, Store, Moon, Star,
-  PlaneTakeoff, Phone, RefreshCw, Wallet, Menu, Badge, Cloud,
+  PlaneTakeoff, Phone, RefreshCw, Wallet, Menu, Cloud,
   BookOpen, Camera, FileText, Image as ImageIcon, Send, Stethoscope, Upload,
-  Cake, Gift, PartyPopper, UserCog, BarChart3, Hourglass, Compass, Megaphone, Headset,
-  MessageCircle, BadgeCheck, LocateFixed, Building2, Globe, Timer, Sun, Flame,
+  Cake, Gift, PartyPopper, UserCog, Hourglass, Compass, Megaphone, Headset,
+  MessageCircle, LocateFixed, Timer, Sun, Flame,
   Zap, Medal, Crown, Check, ScanFace, WifiOff, Clock, IdCard, Palmtree, CalendarDays,
+  Fingerprint, ShieldCheck, Sparkles, ArrowLeft,
 } from 'lucide-react'
 import { format, parseISO, differenceInDays } from 'date-fns'
 import { es } from 'date-fns/locale'
@@ -585,14 +586,14 @@ function ScreenTopBar({ title, subtitle, icon, onBack, right }: {
   )
 }
 
-/** Botón de menú (esquina superior derecha) igual al de la app Android. */
+/** Botón de menú (arriba a la izquierda, junto al saludo) igual al de la app Android. */
 function MenuButton({ onClick, alert }: { onClick: () => void; alert?: 'amber' | 'red' | null }) {
   return (
     <motion.button
       onClick={onClick}
       aria-label="Abrir menú"
       className="relative w-12 h-12 rounded-2xl flex items-center justify-center border shrink-0"
-      style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-1)', boxShadow: 'var(--shadow-md)' }}
+      style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-1)' }}
       whileTap={{ scale: 0.94 }}
     >
       <Menu size={24} />
@@ -1354,7 +1355,7 @@ export default function EscanerWeb() {
   const medicalCameraRef = useRef<HTMLInputElement>(null)
   const medicalGalleryRef = useRef<HTMLInputElement>(null)
   const drawerP = useMotionValue(0)
-  const drawerX = useTransform(drawerP, (v) => `${(1 - v) * 100}%`)
+  const drawerX = useTransform(drawerP, (v) => `${(v - 1) * 100}%`)
   const drawerVisibility = useTransform(drawerP, (v) => (v > 0 ? 'visible' : 'hidden'))
   const drawerDrag = useRef<{ x: number; y: number; lastX: number; dir: number; w: number; p0: number; axis: 'x' | 'y' | null } | null>(null)
   useEffect(() => {
@@ -1667,9 +1668,8 @@ export default function EscanerWeb() {
           const { data: ast } = await supabase.from('registro_asistencias')
             .select('id, hora_ingreso, estado_ingreso, hora_salida, notas, fecha')
             .eq('dni', p.dni).eq('fecha', hoy).order('hora_ingreso', { ascending: false }).limit(1).single()
-          // Multi-turno: si ya cerró salida hoy, no bloquear con "ya marcaste".
-          // Permitir reingreso mostrando scanner de nuevo.
-          if (ast && !(ast as Asistencia).hora_salida) setAsistenciaHoy(ast as Asistencia)
+          // Con salida marcada el inicio muestra el día cerrado; una nueva huella (u Obra/Externo) abre un reingreso.
+          if (ast) setAsistenciaHoy(ast as Asistencia)
 
           const { data: logs } = await supabase.from('logros_usuarios').select('logro_id').eq('dni', p.dni)
           if (logs) setUnlockedLogros(logs.map((l: { logro_id: number }) => l.logro_id))
@@ -1932,11 +1932,11 @@ export default function EscanerWeb() {
       const lon  = pos.coords.longitude
       const dist = calcularDistancia(lat, lon, OBRA_LAT, OBRA_LON)
 
-      // Guard inverso: aquí NO se descuenta la imprecisión. Solo redirigimos al facial
+      // Guard inverso: aquí NO se descuenta la imprecisión. Solo redirigimos al equipo de huella
       // cuando la lectura cae dentro sin ayuda, para no bloquear una obra cercana.
       if (tipo === 'obra' && dist <= RADIO_METROS) {
         toast.warning('Estás dentro de la oficina', {
-          description: 'Cierra este modal y marca tu ingreso en el facial de la entrada.',
+          description: 'Cierra este modal y marca tu ingreso con tu huella en el equipo de la entrada.',
           duration: 8000,
         })
         setGuardando(false)
@@ -2339,10 +2339,12 @@ export default function EscanerWeb() {
   const showScannerView = !showFotocheckView
   const entradaAbierta = asistenciaHoy && !asistenciaHoy.hora_salida ? asistenciaHoy : null
 
-  // El ingreso de oficina lo registra el reloj facial: mientras no haya ingreso abierto
-  // se consulta cada 5 s, solo con la pestaña visible.
+  // Ingreso, salida y reingreso los registra el equipo de huella. Solo con la pestaña visible:
+  // cada 5 s esperando el ingreso, cada 15 s con el día abierto o cerrado.
+  const idHoy = asistenciaHoy?.id
+  const salidaHoy = asistenciaHoy?.hora_salida ?? null
   useEffect(() => {
-    if (entradaAbierta || !isOnline || !perfil?.dni) return
+    if (!isOnline || !perfil?.dni) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const revisar = async () => {
@@ -2353,18 +2355,33 @@ export default function EscanerWeb() {
             .eq('dni', perfil.dni).eq('fecha', countryDateKey(perfil.pais))
             .order('hora_ingreso', { ascending: false }).limit(1).maybeSingle()
           if (cancelled) return
-          if (data && !data.hora_salida) {
+          const mismaHora = (a: string | null, b: string | null) => (a ? Date.parse(a) : null) === (b ? Date.parse(b) : null)
+          if (data && (data.id !== idHoy || !mismaHora(data.hora_salida, salidaHoy))) {
             navigator.vibrate?.(40)
             setAsistenciaHoy(data as Asistencia)
             return
           }
         } catch { /* sin red: se reintenta */ }
       }
-      if (!cancelled) timer = setTimeout(revisar, 5000)
+      if (!cancelled) timer = setTimeout(revisar, idHoy ? 15_000 : 5_000)
     }
     void revisar()
     return () => { cancelled = true; if (timer) clearTimeout(timer) }
-  }, [entradaAbierta, isOnline, perfil?.dni, perfil?.pais])
+  }, [idHoy, salidaHoy, isOnline, perfil?.dni, perfil?.pais])
+
+  // Hora en segundos del fotocheck: está vivo, una captura de pantalla no.
+  const [validoHoy, setValidoHoy] = useState('')
+  useEffect(() => {
+    if (!showFotocheckView) return
+    const fmt = new Intl.DateTimeFormat('es-PE', { timeZone: timezoneOf(perfil?.pais), weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+    const tick = () => {
+      const p = Object.fromEntries(fmt.formatToParts(new Date()).map((x) => [x.type, x.value]))
+      setValidoHoy(`${p.weekday} ${p.day} ${p.month} · ${p.hour}:${p.minute}:${p.second}`.replace(/\./g, ''))
+    }
+    tick()
+    const id = setInterval(tick, 1000)
+    return () => clearInterval(id)
+  }, [showFotocheckView, perfil?.pais])
 
   // Tarjetas del inicio: semana, ranking y próximo (se refrescan al cambiar el ingreso de hoy).
   const [semana, setSemana] = useState<DiaSemana[] | null>(null)
@@ -2405,35 +2422,7 @@ export default function EscanerWeb() {
     }
 
     if (showFotocheckView) {
-      runAnime('.anime-fotocheck-card', {
-        opacity: [0, 1],
-        translateY: [20, 0],
-        scale: [0.975, 1],
-        duration: 640,
-        ease: 'out(3)',
-      })
-      runAnime('.anime-profile-photo', {
-        scale: [0.9, 1],
-        rotate: [-2, 0],
-        duration: 640,
-        delay: 110,
-        ease: 'outBack',
-      })
-      runAnime('.anime-fotocheck-chip', {
-        opacity: [0, 1],
-        translateY: [8, 0],
-        scale: [0.96, 1],
-        duration: 420,
-        delay: stagger(55, { start: 160 }),
-        ease: 'outQuad',
-      })
-      runAnime('.anime-fotocheck-action', {
-        opacity: [0, 1],
-        translateY: [12, 0],
-        duration: 420,
-        delay: stagger(80, { start: 180 }),
-        ease: 'outQuad',
-      })
+      runAnime('.anime-fotocheck-card', { opacity: [0, 1], scale: [0.97, 1], duration: 260, ease: 'out(3)' })
     }
 
     return () => {
@@ -2483,8 +2472,6 @@ export default function EscanerWeb() {
   const profilePhotoSrc = (!isOnline && cachedProfilePhoto) ? cachedProfilePhoto : (perfil.foto_url || cachedProfilePhoto)
   const isPuntual   = asistenciaHoy?.estado_ingreso === 'PUNTUAL'
   const isPendingLocal = Boolean(asistenciaHoy && (asistenciaHoy.id.startsWith('offline-') || hasPendingOfflineEntry))
-  const statusColor = isPuntual ? 'var(--green)' : 'var(--red)'
-  const statusBg    = isPuntual ? 'var(--green-light)' : 'var(--red-light)'
   // Mismas fórmulas que el dashboard "Control estilo Excel" → cifras sincronizadas.
   const balances = derivedVacationBalances(vacacionesSaldo, vacacionesSolicitudes)
   const pendingDisplay   = Math.max(balances.pendientesPeriodo, 0)
@@ -2502,7 +2489,7 @@ export default function EscanerWeb() {
         const otherOpen = showLogros || showCalendar || showVacations || showMedicalLeave || showTour || showUpdates || showBirthdays || showBirthdayPrompt || showNota || showObra || showExterno || showNocturno || showProfileEditor
         const middleBand = t.clientY > window.innerHeight * 0.22 && t.clientY < window.innerHeight * 0.78
         drawerDrag.current = showSideMenu || (!otherOpen && middleBand)
-          ? { x: t.clientX, y: t.clientY, lastX: t.clientX, dir: 0, w: Math.min(window.innerWidth * 0.86, 360), p0: drawerP.get(), axis: null }
+          ? { x: t.clientX, y: t.clientY, lastX: t.clientX, dir: 0, w: Math.min(window.innerWidth * 0.84, 340), p0: drawerP.get(), axis: null }
           : null
       }}
       onTouchMove={(e) => {
@@ -2517,7 +2504,7 @@ export default function EscanerWeb() {
         }
         if (d.axis !== 'x') return
         if (t.clientX !== d.lastX) { d.dir = t.clientX - d.lastX; d.lastX = t.clientX }
-        drawerP.set(Math.min(1, Math.max(0, d.p0 - dx / d.w)))
+        drawerP.set(Math.min(1, Math.max(0, d.p0 + dx / d.w)))
       }}
       onTouchEnd={() => {
         const d = drawerDrag.current
@@ -2525,7 +2512,7 @@ export default function EscanerWeb() {
         if (!d || d.axis !== 'x') return
         // Al soltar manda la dirección del último movimiento; si estaba quieto, la mitad del recorrido.
         const p = drawerP.get()
-        const open = d.dir < -2 ? p > 0.1 : d.dir > 2 ? p > 0.9 : p > 0.5
+        const open = d.dir > 2 ? p > 0.1 : d.dir < -2 ? p > 0.9 : p > 0.5
         if (open === showSideMenu) animateMotion(drawerP, open ? 1 : 0, { type: 'spring', stiffness: 400, damping: 40 })
         else setShowSideMenu(open)
       }}
@@ -2541,7 +2528,7 @@ export default function EscanerWeb() {
       }}
     >
       <motion.div
-        className="fixed inset-0 z-[80] flex justify-end"
+        className="fixed inset-0 z-[80] flex justify-start"
         style={{ visibility: drawerVisibility }}
         aria-hidden={!showSideMenu}
       >
@@ -2551,94 +2538,88 @@ export default function EscanerWeb() {
               onClick={() => setShowSideMenu(false)}
             />
             <motion.aside
-              className="relative h-full w-[86vw] max-w-[360px] rounded-l-[28px] overflow-hidden flex flex-col"
-              style={{ background: 'var(--bg)', boxShadow: '-24px 0 60px rgba(15,23,42,0.2)', x: drawerX, touchAction: 'pan-y' }}
+              aria-label="Menú"
+              className="relative h-full w-[84vw] max-w-[340px] rounded-r-[28px] overflow-hidden flex flex-col"
+              style={{ background: 'var(--surface)', boxShadow: '24px 0 60px rgba(15,23,42,0.22)', x: drawerX, touchAction: 'pan-y' }}
             >
-              {/* Cabecera: identidad del trabajador */}
-              <div className="px-5 pb-5 pt-[calc(env(safe-area-inset-top)+8px)]" style={{ background: 'linear-gradient(180deg, #0F172A, #1E293B)' }}>
-                <div className="flex items-center justify-between">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'rgba(255,255,255,0.55)' }}>RUAG Jornada</p>
-                  <button onClick={() => setShowSideMenu(false)} aria-label="Cerrar menú" className="w-11 h-11 -mr-2 rounded-full flex items-center justify-center text-white">
-                    <X size={22} />
+              {/* Cabecera: quién eres y cómo está la app */}
+              <div className="pl-5 pr-4 pb-3.5 pt-[calc(env(safe-area-inset-top)+12px)] border-b" style={{ borderColor: 'var(--surface-2)' }}>
+                <div className="flex items-start gap-3">
+                  <div className="w-[52px] h-[52px] rounded-2xl overflow-hidden shrink-0 flex items-center justify-center text-lg font-bold text-white" style={{ background: 'linear-gradient(135deg, #2563EB, #7C3AED)' }}>
+                    {profilePhotoSrc ? <img src={profilePhotoSrc} alt="" className="w-full h-full object-cover" /> : (perfil ? getInitials(perfil.nombres) : '')}
+                  </div>
+                  <div className="min-w-0 flex-1 pt-0.5">
+                    <p className="text-base font-bold leading-snug line-clamp-2" style={{ color: 'var(--text-1)' }}>{perfil?.nombres}</p>
+                    <p className="mt-0.5 text-xs truncate" style={{ color: TEXTO_DETALLE }}>{(perfil?.area ?? '').toLowerCase().replace(/^./, (c) => c.toUpperCase())}</p>
+                    <p className="text-xs tabular-nums" style={{ color: TEXTO_DETALLE }}>DNI {perfil?.dni}</p>
+                  </div>
+                  <button onClick={() => setShowSideMenu(false)} aria-label="Cerrar menú" className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style={{ background: 'var(--surface-2)', color: 'var(--text-2)' }}>
+                    <X size={18} />
                   </button>
                 </div>
-                <div className="flex items-center gap-3.5 mt-1">
-                  <div className="w-14 h-14 rounded-full overflow-hidden shrink-0 border-2" style={{ background: '#1E293B', borderColor: 'rgba(255,255,255,0.9)' }}>
-                    {profilePhotoSrc ? (
-                      <img src={profilePhotoSrc} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-base font-bold text-white">
-                        {perfil ? getInitials(perfil.nombres) : ''}
-                      </div>
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-base font-semibold leading-snug text-white line-clamp-2">{perfil?.nombres}</p>
-                    <p className="text-xs mt-0.5 truncate" style={{ color: 'rgba(255,255,255,0.62)' }}>DNI {perfil?.dni} · {perfil?.area}</p>
-                  </div>
-                </div>
-                <div className="flex gap-2 mt-4">
-                  <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium text-white" style={{ background: 'rgba(255,255,255,0.10)' }}>
-                    <span className="w-[7px] h-[7px] rounded-full" style={{ background: isOnline ? '#6EE7B7' : '#FCA5A5' }} />
-                    {isOnline ? 'En línea' : 'Sin conexión'}
-                  </span>
-                  {hasPendingOfflineEntry && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium text-white" style={{ background: 'rgba(255,255,255,0.10)' }}>
-                      <span className="w-[7px] h-[7px] rounded-full" style={{ background: '#FCD34D' }} />
-                      Pendiente por subir
+                <div className="mt-3 flex gap-1.5">
+                  {([
+                    isOnline ? ['En línea', 'var(--green-light)', '#047857', '#10B981'] : ['Sin conexión', 'var(--red-light)', '#B91C1C', 'var(--red)'],
+                    hasPendingOfflineEntry ? ['Por subir', 'var(--amber-light)', '#B45309', '#F59E0B']
+                      : entradaAbierta ? [`Ingreso ${horaLarga(entradaAbierta.hora_ingreso, perfil?.pais)}`, 'var(--surface-2)', '#334155', 'var(--blue)'] : null,
+                  ].filter(Boolean) as [string, string, string, string][]).map(([texto, fondo, color, punto]) => (
+                    <span key={texto} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold" style={{ background: fondo, color }}>
+                      <span className="w-[7px] h-[7px] rounded-full" style={{ background: punto }} />{texto}
                     </span>
-                  )}
+                  ))}
                 </div>
               </div>
 
-              {/* Opciones agrupadas */}
-              <div className="flex-1 overflow-y-auto px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+18px)]">
+              {/* Opciones */}
+              <nav className="flex-1 overflow-y-auto px-2.5 py-1">
                 {([
-                  ['Mi espacio', [
-                    { key: 'profile', label: 'Editar perfil', desc: 'Foto, nombre, área y empresa', icon: <UserCog size={20} /> },
-                    { key: 'calendar', label: 'Calendario', desc: 'Historial y días marcados', icon: <Calendar size={20} /> },
-                    { key: 'logros', label: 'Logros', desc: 'Tus insignias ganadas', icon: <Trophy size={20} /> },
-                    { key: 'birthdays', label: 'Cumpleaños', desc: 'Próximos y del día', icon: <Cake size={20} /> },
+                  ['MI ASISTENCIA', [
+                    { key: 'calendar', label: 'Calendario', icon: <Calendar size={19} />, bg: 'var(--blue-light)', color: 'var(--blue)' },
+                    { key: 'ranking', label: 'Ranking puntual', icon: <Trophy size={19} />, bg: 'var(--amber-light)', color: '#B45309' },
+                    { key: 'rankingLate', label: 'Ranking tardanza', icon: <Hourglass size={19} />, bg: '#FFF1F2', color: '#BE123C' },
+                    { key: 'logros', label: 'Logros', icon: <Medal size={19} />, bg: '#F5F3FF', color: '#6D28D9' },
                   ]],
-                  ['Solicitudes', [
-                    { key: 'vacations', label: 'Vacaciones', desc: 'Solicitudes y saldos', icon: <PlaneTakeoff size={20} /> },
-                    { key: 'medical', label: 'Descanso médico', desc: 'Sube tu certificado', icon: <Stethoscope size={20} /> },
+                  ['SOLICITUDES', [
+                    { key: 'vacations', label: 'Vacaciones', icon: <Palmtree size={19} />, bg: '#ECFEFF', color: '#0E7490', extra: vacacionesSaldo ? `${pendingDisplay} ${pendingDisplay === 1 ? 'día' : 'días'}` : undefined },
+                    { key: 'medical', label: 'Descanso médico', icon: <Stethoscope size={19} />, bg: '#FEF2F2', color: '#B91C1C' },
                   ]],
-                  ['Equipo', [
-                    { key: 'ranking', label: 'Ranking puntual', desc: 'Top 10 de llegada', icon: <BarChart3 size={20} /> },
-                    { key: 'rankingLate', label: 'Ranking tardanza', desc: 'Llegadas tarde del día', icon: <Hourglass size={20} /> },
+                  ['MÁS', [
+                    { key: 'birthdays', label: 'Cumpleaños', icon: <Cake size={19} />, bg: '#FDF2F8', color: '#BE185D' },
+                    { key: 'profile', label: 'Editar perfil', icon: <UserCog size={19} />, bg: 'var(--surface-2)', color: '#334155' },
+                    { key: 'tour', label: 'Ver el tour', icon: <Compass size={19} />, bg: '#EEF2FF', color: '#4338CA' },
+                    { key: 'updates', label: 'Novedades', icon: <Sparkles size={19} />, bg: 'var(--green-light)', color: '#047857' },
                   ]],
-                  ['Ayuda', [
-                    { key: 'tour', label: 'Ver tour de nuevo', desc: 'Aprende cada botón', icon: <Compass size={20} /> },
-                    { key: 'updates', label: 'Actualizaciones', desc: 'Novedades de la app', icon: <Megaphone size={20} /> },
-                    { key: 'support', label: 'Soporte', desc: 'Abre la app SupportDev', icon: <Headset size={20} /> },
-                    { key: 'rrhh', label: 'RRHH', desc: 'Escribe a recursos humanos', icon: <Badge size={20} /> },
-                  ]],
-                ] as [string, { key: string; label: string; desc: string; icon: React.ReactNode }[]][]).map(([section, items]) => (
-                  <div key={section} className="mb-3">
-                    <p className="px-1 pt-2 pb-2 text-[11px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--text-3)' }}>{section}</p>
-                    <div className="rounded-2xl border overflow-hidden" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
-                      {items.map((item, i) => (
-                        <button
-                          key={item.key}
-                          onClick={() => openFeature(item.key as WorkerFeature)}
-                          className="anime-menu-item w-full flex items-center gap-3 px-3.5 py-3 text-left active:bg-slate-50"
-                          style={{ borderTop: i > 0 ? '1px solid var(--border)' : 'none' }}
-                        >
-                          <span className="w-[38px] h-[38px] rounded-[11px] flex items-center justify-center shrink-0" style={{ background: 'var(--blue-light)', color: 'var(--blue)' }}>
-                            {item.icon}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-[15px] font-semibold" style={{ color: 'var(--text-1)' }}>{item.label}</span>
-                            <span className="block text-xs" style={{ color: 'var(--text-2)' }}>{item.desc}</span>
-                          </span>
-                          <ChevronRight size={20} style={{ color: 'var(--text-3)' }} />
-                        </button>
-                      ))}
-                    </div>
+                ] as [string, { key: WorkerFeature; label: string; icon: React.ReactNode; bg: string; color: string; extra?: string }[]][]).map(([section, items]) => (
+                  <div key={section}>
+                    <p className="px-2.5 pt-3.5 pb-1.5 text-[11px] font-bold tracking-[0.12em]" style={{ color: TEXTO_DETALLE }}>{section}</p>
+                    {items.map((item) => (
+                      <button
+                        key={item.key}
+                        onClick={() => openFeature(item.key)}
+                        className="w-full min-h-12 flex items-center gap-3 px-2.5 py-1.5 rounded-[14px] text-left active:bg-slate-100"
+                      >
+                        <span className="w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0" style={{ background: item.bg, color: item.color }}>{item.icon}</span>
+                        <span className="flex-1 min-w-0 text-[15px] font-semibold leading-tight" style={{ color: 'var(--text-1)' }}>{item.label}</span>
+                        {item.extra && <span className="text-xs font-semibold tabular-nums" style={{ color: item.color }}>{item.extra}</span>}
+                        <ChevronRight size={18} style={{ color: 'var(--text-3)' }} aria-hidden />
+                      </button>
+                    ))}
                   </div>
                 ))}
-                <p className="text-center text-xs py-2" style={{ color: 'var(--text-3)' }}>RUAG Jornada</p>
+              </nav>
+
+              {/* Ayuda: siempre a la vista */}
+              <div className="border-t px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+16px)]" style={{ borderColor: 'var(--surface-2)' }}>
+                <p className="mb-2 ml-1 text-xs font-semibold" style={{ color: 'var(--text-2)' }}>¿Necesitas ayuda?</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button onClick={() => openFeature('support')} className="h-11 rounded-[14px] border flex items-center justify-center gap-2 text-[13px] font-semibold" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-1)' }}>
+                    <Headset size={17} style={{ color: '#128C7E' }} aria-hidden /> Soporte
+                  </button>
+                  <button onClick={() => openFeature('rrhh')} className="h-11 rounded-[14px] border flex items-center justify-center gap-2 text-[13px] font-semibold" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-1)' }}>
+                    <MessageCircle size={17} style={{ color: 'var(--blue)' }} aria-hidden /> RRHH
+                  </button>
+                </div>
+                <p className="mt-2.5 text-center text-[11px]" style={{ color: TEXTO_DETALLE }}>RUAG Jornada</p>
               </div>
             </motion.aside>
       </motion.div>
@@ -2656,16 +2637,16 @@ export default function EscanerWeb() {
         <div className="w-full max-w-sm mx-auto flex flex-col gap-4 min-h-screen px-5 pt-6 pb-8 relative z-10">
 
           {/* Encabezado */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h1 className="text-2xl font-bold tracking-tight truncate" style={{ color: 'var(--text-1)' }}>Hola, {primerNombre(perfil.nombres)}</h1>
-              <p className="text-sm mt-0.5" style={{ color: 'var(--text-2)' }}>{format(ahora, "EEEE d 'de' MMMM", { locale: es }).replace(/^./, (c) => c.toUpperCase())}</p>
-            </div>
+          <div className="flex items-center gap-3">
             <MenuButton onClick={() => setShowSideMenu(true)} alert={hasPendingOfflineEntry ? 'amber' : !isOnline ? 'red' : null} />
+            <div className="min-w-0">
+              <h1 className="text-[22px] font-bold tracking-tight truncate" style={{ color: 'var(--text-1)' }}>Hola, {primerNombre(perfil.nombres)}</h1>
+              <p className="text-sm" style={{ color: 'var(--text-2)' }}>{format(ahora, "EEEE d 'de' MMMM", { locale: es }).replace(/^./, (c) => c.toUpperCase())}</p>
+            </div>
           </div>
 
           <HoyCard
-            entrada={entradaAbierta}
+            entrada={asistenciaHoy}
             isOnline={isOnline}
             pais={perfil.pais}
             detalleEspera={minutosParaTardanza < 0 ? null
@@ -2713,179 +2694,132 @@ export default function EscanerWeb() {
       {/* VISTA 2: FOTOCHECK DIGITAL                                           */}
       {/* ──────────────────────────────────────────────────────────────────── */}
       {showFotocheckView && asistenciaHoy && (
-        <div className="w-full max-w-sm mx-auto flex flex-col px-5 pt-6 pb-8 relative z-10 gap-5">
+        <div className="w-full max-w-sm mx-auto flex flex-col px-5 pt-6 pb-8 relative z-10 gap-4">
 
-          <button
-            onClick={() => setVerFotocheck(false)}
-            className="self-start -mb-2 inline-flex items-center gap-1.5 h-11 pr-3 text-sm font-semibold"
-            style={{ color: 'var(--text-2)' }}
-          >
-            <ChevronLeft size={20} /> Inicio
-          </button>
-
-          {/* Saludo */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-[13px] font-medium" style={{ color: 'var(--text-2)' }}>
-                {format(new Date(), "EEEE d 'de' MMMM", { locale: es }).replace(/^./, (c) => c.toUpperCase())}
-              </p>
-              <h1 className="text-2xl font-bold tracking-tight truncate" style={{ color: 'var(--text-1)' }}>Hola, {primerNombre(perfil.nombres)}</h1>
-            </div>
-            <MenuButton onClick={() => setShowSideMenu(true)} alert={hasPendingOfflineEntry ? 'amber' : !isOnline ? 'red' : null} />
+          {/* Barra: volver · título · editar */}
+          <div className="flex items-center justify-between">
+            <motion.button
+              onClick={() => setVerFotocheck(false)}
+              aria-label="Volver al inicio"
+              className="w-11 h-11 rounded-[14px] border flex items-center justify-center"
+              style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-1)' }}
+              whileTap={{ scale: 0.94 }}
+            >
+              <ArrowLeft size={20} />
+            </motion.button>
+            <h1 className="text-base font-bold" style={{ color: 'var(--text-1)' }}>Fotocheck</h1>
+            <motion.button
+              onClick={() => setShowProfileEditor(true)}
+              aria-label="Editar perfil"
+              className="w-11 h-11 rounded-[14px] border flex items-center justify-center"
+              style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--blue)' }}
+              whileTap={{ scale: 0.94 }}
+            >
+              <Edit2 size={18} />
+            </motion.button>
           </div>
 
           <input type="file" accept="image/*" ref={fileInputRef} onChange={handleFoto} className="hidden" />
 
-          {/* Tarjeta fotocheck */}
-          <motion.div
-            className="anime-fotocheck-card relative rounded-3xl overflow-hidden border"
-            style={{ background: 'var(--surface)', borderColor: 'var(--border)', boxShadow: '0 14px 36px rgba(15,23,42,0.10)' }}
-            initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+          {/* Credencial */}
+          <div
+            className="anime-fotocheck-card relative rounded-[28px] overflow-hidden border"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)', boxShadow: '0 12px 32px rgba(15,23,42,0.10)' }}
           >
             {isFiestasPatriasMonth() && <PatriaFotocheckOverlay />}
-
-            {/* Banda superior */}
-            <div className="relative h-24 px-[18px] py-4 flex items-start justify-between" style={{ background: 'linear-gradient(135deg, #0F172A, #1E293B)' }}>
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: 'rgba(255,255,255,0.55)' }}>Fotocheck digital</p>
-                <p className="text-[15px] font-semibold text-white mt-0.5">{perfil.empresa || 'RUAG'}</p>
+            <div className="relative">
+              <div className="relative h-[132px] p-[18px] flex items-start justify-between" style={{ background: 'linear-gradient(135deg, #0F172A 0%, #1E293B 55%, #1E3A8A 100%)' }}>
+                <div className="absolute inset-0" style={{ background: 'repeating-linear-gradient(135deg, rgba(255,255,255,0.05) 0 1px, transparent 1px 14px)' }} />
+                <div className="relative">
+                  <p className="text-xl font-extrabold tracking-[0.15em] text-white">{(perfil.empresa || 'RUAG').toUpperCase()}</p>
+                  <p className="text-[10px] font-semibold tracking-[0.16em]" style={{ color: 'rgba(255,255,255,0.6)' }}>FOTOCHECK DIGITAL</p>
+                </div>
+                <span className="relative inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold border" style={{ background: 'rgba(16,185,129,0.16)', borderColor: 'rgba(110,231,183,0.35)', color: '#A7F3D0' }}>
+                  <span className="w-[7px] h-[7px] rounded-full" style={{ background: '#34D399' }} /> Vigente
+                </span>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-white" style={{ background: 'rgba(255,255,255,0.12)' }}>
-                <BadgeCheck size={14} style={{ color: '#6EE7B7' }} /> Verificado
-              </span>
-            </div>
-
-            <div className="relative flex flex-col items-center -mt-12">
-              {/* Foto */}
-              <div className="anime-profile-photo relative">
-                <div className="w-[104px] h-[104px] rounded-full overflow-hidden border-4" style={{ borderColor: 'var(--surface)', background: 'var(--surface-2)' }}>
-                  {profilePhotoSrc ? (
-                    <img src={profilePhotoSrc} alt="Foto" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center font-bold text-3xl" style={{ color: 'var(--text-2)' }}>
-                      {getInitials(perfil.nombres)}
-                    </div>
-                  )}
+              <div className="relative -mt-16 px-[18px] flex flex-col items-center">
+                <button
+                  onClick={() => setShowProfileEditor(true)}
+                  aria-label="Editar perfil"
+                  className="relative w-[116px] h-[136px] rounded-[22px] border-4 overflow-hidden flex items-center justify-center"
+                  style={{ borderColor: 'var(--surface)', background: profilePhotoSrc ? 'var(--surface-2)' : 'linear-gradient(135deg, #2563EB, #7C3AED)', boxShadow: '0 10px 30px rgba(15,23,42,0.18)' }}
+                >
+                  {profilePhotoSrc
+                    ? <img src={profilePhotoSrc} alt={`Foto de ${perfil.nombres}`} className="w-full h-full object-cover" />
+                    : <span className="text-[34px] font-bold text-white">{getInitials(perfil.nombres)}</span>}
                   {uploadingPhoto && (
-                    <div className="absolute inset-1 flex items-center justify-center rounded-full" style={{ background: 'rgba(15,23,42,0.4)' }}>
+                    <div className="absolute inset-0 flex items-center justify-center" style={{ background: 'rgba(15,23,42,0.4)' }}>
                       <Loader2 className="animate-spin text-white" size={28} />
                     </div>
                   )}
-                </div>
-                {!uploadingPhoto && asistenciaHoy && (
-                  <button
-                    onClick={() => setShowProfileEditor(true)}
-                    aria-label="Editar perfil"
-                    className="absolute bottom-0.5 right-0.5 w-[34px] h-[34px] rounded-full flex items-center justify-center border"
-                    style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--blue)' }}
-                  >
-                    <Edit2 size={16} />
-                  </button>
-                )}
-              </div>
-
-              <h2 className="mt-3 px-5 text-xl font-bold text-center leading-tight" style={{ color: 'var(--text-1)' }}>{perfil.nombres}</h2>
-              <p className="text-[13px] mt-0.5 tabular-nums tracking-wider" style={{ color: 'var(--text-2)' }}>DNI {perfil.dni}</p>
-              <span className="anime-fotocheck-chip mt-2.5 px-3 py-1 rounded-lg text-xs font-semibold uppercase tracking-wide" style={{ background: 'var(--blue-light)', color: 'var(--blue)' }}>
-                {perfil.area}
-              </span>
-
-              {/* Datos */}
-              <div className="w-full px-[18px] pt-4">
-                {perfil.pais && (
-                  <div className="flex items-center gap-2.5 py-1.5 text-[13px]">
-                    <Globe size={18} style={{ color: 'var(--text-3)' }} />
-                    <span className="flex-1" style={{ color: 'var(--text-2)' }}>País</span>
-                    <span className="font-semibold" style={{ color: 'var(--text-1)' }}>
-                      {countryOf(perfil.pais).flag} {countryOf(perfil.pais).name} · {String(localHourMinute(perfil.pais).hour).padStart(2, '0')}:{String(localHourMinute(perfil.pais).minute).padStart(2, '0')}
-                    </span>
-                  </div>
-                )}
-                {perfil.empresa && (
-                  <div className="flex items-center gap-2.5 py-1.5 text-[13px]">
-                    <Building2 size={18} style={{ color: 'var(--text-3)' }} />
-                    <span className="flex-1" style={{ color: 'var(--text-2)' }}>Empresa</span>
-                    <span className="font-semibold" style={{ color: 'var(--text-1)' }}>{perfil.empresa}</span>
-                  </div>
-                )}
-                {perfil.fecha_cumpleanos && (
-                  <div className="flex items-center gap-2.5 py-1.5 text-[13px]">
-                    <Cake size={18} style={{ color: 'var(--text-3)' }} />
-                    <span className="flex-1" style={{ color: 'var(--text-2)' }}>Cumpleaños</span>
-                    <span className="font-semibold" style={{ color: 'var(--text-1)' }}>{formatBirthdayDate(perfil.fecha_cumpleanos)}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Ingreso + estado */}
-              <div className="w-full mt-4 px-[18px] py-4 flex items-center justify-between" style={{ background: 'var(--surface-2)' }}>
-                <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>Ingreso hoy</p>
-                  <p className="text-2xl font-bold tabular-nums leading-tight" style={{ color: 'var(--text-1)' }}>
-                    {asistenciaHoy ? formatTimeLima(asistenciaHoy.hora_ingreso) : 'Sin marcar'}
-                  </p>
-                </div>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-semibold border capitalize"
-                  style={{ background: statusBg, color: statusColor, borderColor: 'rgba(15,23,42,0.08)' }}>
-                  <span className="w-[7px] h-[7px] rounded-full" style={{ background: statusColor }} />
-                  {isPendingLocal ? 'Pendiente' : (asistenciaHoy?.estado_ingreso ?? '').toLowerCase()}
+                </button>
+                <h2 className="mt-3.5 text-xl font-bold text-center leading-tight text-balance" style={{ color: 'var(--text-1)' }}>{perfil.nombres}</h2>
+                <span className="mt-2 px-3 py-1 rounded-lg text-xs font-semibold uppercase tracking-wide text-center" style={{ background: 'var(--blue-light)', color: '#1D4ED8' }}>
+                  {perfil.area}
                 </span>
               </div>
             </div>
-          </motion.div>
 
-          {/* Acciones */}
-          {asistenciaHoy?.hora_salida ? (
-            <motion.div
-              className="anime-fotocheck-action rounded-2xl p-4 border"
-              style={{ background: 'var(--green-light)', borderColor: 'rgba(5,150,105,0.25)' }}
-              initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-            >
-              <div className="flex items-center gap-3">
-                <CheckCircle2 size={28} style={{ color: 'var(--green)' }} />
-                <div>
-                  <p className="text-[15px] font-semibold" style={{ color: 'var(--text-1)' }}>Salida registrada</p>
-                  <p className="text-[13px]" style={{ color: 'var(--text-2)' }}>¡Buen descanso!</p>
+            {/* Datos: los que falten no se muestran */}
+            {(() => {
+              const datos: [string, string][] = [['DNI', perfil.dni]]
+              if (perfil.pais) {
+                const { hour, minute } = localHourMinute(perfil.pais)
+                datos.push(['PAÍS', `${countryOf(perfil.pais).flag} ${countryOf(perfil.pais).name} · ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`])
+              }
+              if (perfil.fecha_cumpleanos) datos.push(['CUMPLEAÑOS', formatBirthdayDate(perfil.fecha_cumpleanos)])
+              return (
+                <div className="mx-[18px] mt-[18px] grid grid-cols-2 gap-px rounded-2xl overflow-hidden border" style={{ background: 'var(--border)', borderColor: 'var(--border)' }}>
+                  {datos.map(([k, v], i) => (
+                    <div key={k} className={`px-3.5 py-3 min-w-0 ${datos.length % 2 === 1 && i === datos.length - 1 ? 'col-span-2' : ''}`} style={{ background: 'var(--bg)' }}>
+                      <p className="text-[10px] font-bold tracking-[0.12em]" style={{ color: TEXTO_DETALLE }}>{k}</p>
+                      <p className="mt-0.5 text-[15px] font-semibold tabular-nums truncate" style={{ color: 'var(--text-1)' }}>{v}</p>
+                    </div>
+                  ))}
                 </div>
-              </div>
-              {/* Multi-turno: se puede volver a ingresar las veces que haga falta en el día. */}
-              <motion.button
-                onClick={() => { setAsistenciaHoy(null); setVerFotocheck(false) }}
-                className="mt-4 w-full h-12 rounded-2xl flex items-center justify-center gap-2 text-sm font-semibold text-white"
-                style={{ background: 'var(--green)' }}
-                whileTap={{ scale: 0.98 }}
-              >
-                <RefreshCw size={16} /> Marcar nuevo ingreso
-              </motion.button>
-            </motion.div>
-          ) : (
-            <div className="flex flex-col gap-2.5">
-              <motion.button
-                onClick={() => { setIsRemoteExit(false); setNotaTexto(''); setShowNota(true) }}
-                className="anime-fotocheck-action w-full h-[52px] rounded-2xl flex items-center justify-center gap-2 text-sm font-medium border"
-                style={{ background: 'var(--surface)', color: 'var(--text-1)', borderColor: 'var(--border)' }}
-                whileTap={{ scale: 0.98 }}
-              >
-                <Edit3 size={18} style={{ color: 'var(--text-2)' }} />
-                Añadir motivo de salida (opcional)
-              </motion.button>
+              )
+            })()}
 
-              <motion.button
-                onClick={handleSalida}
-                disabled={isMarkingExit}
-                className="anime-fotocheck-action w-full h-14 rounded-2xl flex items-center justify-center gap-2.5 font-semibold text-base text-white disabled:opacity-60"
-                style={{ background: 'var(--red)' }}
-                whileTap={{ scale: 0.98 }}
-              >
-                {isMarkingExit ? (
-                  <><Loader2 className="animate-spin" size={22} /> Procesando...</>
-                ) : (
-                  <><LogOut size={22} /> Marcar salida</>
-                )}
-              </motion.button>
+            {/* Franja viva: colores en movimiento + hora en segundos (una captura no se mueve). */}
+            <div className="holo-strip mt-[18px] h-[46px] px-3 flex items-center justify-center gap-2 border-t" style={{ borderColor: 'var(--border)' }}>
+              <ShieldCheck size={16} style={{ color: '#047857' }} aria-hidden />
+              <span className="text-[11px] font-bold tracking-[0.12em] whitespace-nowrap" style={{ color: '#047857' }}>VÁLIDO HOY</span>
+              <span className="text-[13px] font-semibold tabular-nums whitespace-nowrap" style={{ color: 'var(--text-1)' }}>{validoHoy}</span>
             </div>
-          )}
+          </div>
+
+          {/* Hoy: ingreso y salida (la salida ya no se marca aquí) */}
+          <section className="rounded-3xl border p-[18px] flex flex-col gap-3" style={cardStyle}>
+            <p className="text-[11px] font-bold tracking-[0.12em]" style={{ color: TEXTO_DETALLE }}>HOY</p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="min-w-0">
+                <p className="text-xs" style={{ color: TEXTO_DETALLE }}>Ingreso</p>
+                <p className="text-lg font-bold tabular-nums whitespace-nowrap" style={{ color: 'var(--text-1)' }}>{horaLarga(asistenciaHoy.hora_ingreso, perfil.pais)}</p>
+                <p className="text-xs font-semibold truncate" style={{ color: isPuntual ? '#047857' : '#B45309' }}>
+                  {isPendingLocal ? 'Pendiente de subir' : `${isPuntual ? 'Puntual' : 'Tardanza'} · ${origenIngreso(asistenciaHoy.notas).split(' · ')[0]}`}
+                </p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs" style={{ color: TEXTO_DETALLE }}>Salida</p>
+                {asistenciaHoy.hora_salida ? (
+                  <>
+                    <p className="text-lg font-bold tabular-nums whitespace-nowrap" style={{ color: 'var(--text-1)' }}>{horaLarga(asistenciaHoy.hora_salida, perfil.pais)}</p>
+                    <p className="text-xs font-semibold truncate" style={{ color: '#047857' }}>Registrada · {origenSalida(asistenciaHoy.notas).split(' · ')[0]}</p>
+                  </>
+                ) : isMarkingExit ? (
+                  <p className="flex items-center gap-2 text-[15px] font-semibold" style={{ color: 'var(--text-2)' }}><Loader2 className="animate-spin" size={16} /> Marcando…</p>
+                ) : (
+                  <>
+                    <p className="text-lg font-bold" style={{ color: 'var(--text-2)' }}>Pendiente</p>
+                    <p className="text-xs flex items-center gap-1 truncate" style={{ color: TEXTO_DETALLE }}>
+                      <Fingerprint size={13} aria-hidden className="shrink-0" /> {ingresoConHuella(asistenciaHoy.notas) ? 'Con tu huella al irte' : 'En el inicio o con tu huella'}
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+          </section>
         </div>
       )}
 
@@ -3892,10 +3826,24 @@ async function cargarProximos(dni: string, pais?: string | null): Promise<Proxim
   return items.sort((a, b) => a.dias - b.dias).slice(0, 3)
 }
 
-// De dónde viene el ingreso, leído de `notas` (mismo formato que escriben la app, la PWA y el facial).
+// Ingreso marcado con huella en el equipo de la oficina: su salida también se marca con huella.
+const ingresoConHuella = (notas?: string | null) => !notas || notas.startsWith('Escaner Oficina')
+
+// De dónde viene la salida: la app agrega "Salida Externa:" cuando se marca fuera de la oficina.
+const origenSalida = (notas?: string | null) =>
+  String(notas ?? '').includes('Salida Externa:') ? 'Fuera de oficina' : ingresoConHuella(notas) ? 'Huella · Oficina' : 'Oficina'
+
+// "9 h 18 min" entre dos horas ISO.
+const duracionJornada = (ingreso: string, salida: string) => {
+  const min = Math.round((Date.parse(salida) - Date.parse(ingreso)) / 60_000)
+  if (!(min >= 0)) return null
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min`
+}
+
+// De dónde viene el ingreso, leído de `notas` (mismo formato que escriben la app, la PWA y el equipo de huella).
 const origenIngreso = (notas?: string | null) => {
   const n = String(notas ?? '').split(' [')[0].trim()
-  if (!n || n.startsWith('Escaner Oficina')) return 'Reloj facial · Oficina'
+  if (!n || n.startsWith('Escaner Oficina')) return 'Huella · Oficina'
   if (n.startsWith('Ingreso en:')) return `Obra · ${n.slice('Ingreso en:'.length).trim()}`
   if (n.startsWith('Marcación Externa:')) return `Externo · ${n.slice('Marcación Externa:'.length).trim()}`
   if (n.startsWith('Turno Nocturno')) return `Turno nocturno · ${n.split(':').slice(1).join(':').trim()}`
@@ -3927,8 +3875,20 @@ function HoyCard({ entrada, isOnline, pais, detalleEspera, marcandoSalida, onObr
   onVerFotocheck: () => void
   onMarcarSalida: () => void
 }) {
-  const estado = entrada ? 'ok' : !isOnline ? 'offline' : 'espera'
+  const estado = entrada?.hora_salida ? 'cerrado' : entrada ? 'ok' : !isOnline ? 'offline' : 'espera'
   const tardanza = entrada?.estado_ingreso === 'TARDANZA'
+  const conHuella = ingresoConHuella(entrada?.notas)
+  const externo = String(entrada?.notas ?? '').startsWith('Marcación Externa')
+  const verFotocheck = (
+    <motion.button
+      onClick={onVerFotocheck}
+      className="h-12 w-full rounded-[14px] border flex items-center justify-center gap-2 text-sm font-semibold whitespace-nowrap"
+      style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-1)' }}
+      whileTap={{ scale: 0.97 }}
+    >
+      <IdCard size={18} aria-hidden /> Ver fotocheck
+    </motion.button>
+  )
   return (
     <section className={cardClass} style={cardStyle} aria-live="polite">
       <p className="text-[11px] font-bold tracking-[0.12em]" style={{ color: TEXTO_DETALLE }}>HOY</p>
@@ -3941,9 +3901,37 @@ function HoyCard({ entrada, isOnline, pais, detalleEspera, marcandoSalida, onObr
           exit={{ opacity: 0, transition: { duration: 0.1 } }}
           transition={{ type: 'spring', bounce: 0, duration: 0.3 }}
         >
-          {entrada ? (
+          {entrada?.hora_salida ? (
             <>
-              <HoyFila fondo="var(--green-light)" tinte="#047857" icono={<Check size={28} strokeWidth={2.4} aria-hidden />}>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-2xl p-3.5" style={{ background: 'var(--green-light)' }}>
+                  <p className="text-[11px] font-bold tracking-[0.12em]" style={{ color: '#047857' }}>INGRESO</p>
+                  <p className="mt-1 text-xl font-bold tabular-nums whitespace-nowrap" style={{ color: 'var(--text-1)' }}>{horaLarga(entrada.hora_ingreso, pais)}</p>
+                  <p className="text-xs font-semibold" style={{ color: '#047857' }}>{tardanza ? 'Tardanza' : 'Puntual'}</p>
+                </div>
+                <div className="rounded-2xl p-3.5" style={{ background: 'var(--surface-2)' }}>
+                  <p className="text-[11px] font-bold tracking-[0.12em]" style={{ color: TEXTO_DETALLE }}>SALIDA</p>
+                  <p className="mt-1 text-xl font-bold tabular-nums whitespace-nowrap" style={{ color: 'var(--text-1)' }}>{horaLarga(entrada.hora_salida, pais)}</p>
+                  <p className="text-xs font-semibold truncate" style={{ color: 'var(--text-2)' }}>{origenSalida(entrada.notas)}</p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2.5">
+                <p className="text-sm" style={{ color: 'var(--text-2)' }}>
+                  {duracionJornada(entrada.hora_ingreso, entrada.hora_salida) && <>Jornada de <strong className="tabular-nums" style={{ color: 'var(--text-1)' }}>{duracionJornada(entrada.hora_ingreso, entrada.hora_salida)}</strong></>}
+                </p>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold" style={{ background: 'var(--green-light)', color: '#047857' }}>
+                  <Check size={14} strokeWidth={2.6} aria-hidden /> Día cerrado
+                </span>
+              </div>
+              {verFotocheck}
+            </>
+          ) : entrada ? (
+            <>
+              <HoyFila
+                fondo={externo ? '#F5F3FF' : 'var(--green-light)'}
+                tinte={externo ? '#6D28D9' : '#047857'}
+                icono={<Check size={28} strokeWidth={2.4} aria-hidden />}
+              >
                 <div className="flex items-center gap-2 flex-wrap">
                   <p className="text-lg font-bold tabular-nums" style={{ color: 'var(--text-1)' }}>Ingreso {horaLarga(entrada.hora_ingreso, pais)}</p>
                   <span className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
@@ -3953,48 +3941,58 @@ function HoyCard({ entrada, isOnline, pais, detalleEspera, marcandoSalida, onObr
                 </div>
                 <p className="text-[13px] truncate" style={{ color: 'var(--text-2)' }}>{origenIngreso(entrada.notas)}</p>
               </HoyFila>
-              <div className="grid grid-cols-2 gap-2.5">
-                <motion.button
-                  onClick={onVerFotocheck}
-                  className="h-12 rounded-[14px] border flex items-center justify-center gap-2 text-sm font-semibold"
-                  style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-1)' }}
-                  whileTap={{ scale: 0.97 }}
-                >
-                  <IdCard size={18} aria-hidden /> Ver fotocheck
-                </motion.button>
-                <motion.button
-                  onClick={onMarcarSalida}
-                  disabled={marcandoSalida}
-                  className="h-12 rounded-[14px] flex items-center justify-center gap-2 text-sm font-semibold text-white disabled:opacity-60"
-                  style={{ background: 'var(--red)' }}
-                  whileTap={{ scale: 0.97 }}
-                >
-                  {marcandoSalida ? <Loader2 className="animate-spin" size={18} /> : <LogOut size={18} aria-hidden />} Marcar salida
-                </motion.button>
-              </div>
+              {conHuella ? (
+                <>
+                  {/* Entró con huella: la salida también es con huella, sin botón en la app. */}
+                  {verFotocheck}
+                  <AvisoHuella>
+                    <strong style={{ color: 'var(--text-1)' }}>Tu salida:</strong> pon tu huella en el mismo equipo al irte. Aparecerá aquí sola.
+                  </AvisoHuella>
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {verFotocheck}
+                    <motion.button
+                      onClick={onMarcarSalida}
+                      disabled={marcandoSalida}
+                      className="h-12 rounded-[14px] flex items-center justify-center gap-2 text-sm font-semibold text-white disabled:opacity-60 whitespace-nowrap"
+                      style={{ background: 'var(--red)' }}
+                      whileTap={{ scale: 0.97 }}
+                    >
+                      {marcandoSalida ? <Loader2 className="animate-spin" size={18} /> : <LogOut size={18} aria-hidden />} Marcar salida
+                    </motion.button>
+                  </div>
+                  <AvisoHuella>¿Llegas a la oficina? También puedes marcar tu salida con tu huella en el equipo.</AvisoHuella>
+                </>
+              )}
             </>
           ) : !isOnline ? (
             <HoyFila fondo="var(--surface-2)" tinte="var(--text-2)" icono={<WifiOff size={26} aria-hidden />}>
               <p className="text-base font-semibold" style={{ color: 'var(--text-1)' }}>Sin conexión</p>
-              <p className="text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>Igual puedes marcar en el facial: tu ingreso aparecerá aquí al volver internet.</p>
+              <p className="text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>Igual puedes marcar con tu huella: tu ingreso aparecerá aquí al volver internet.</p>
             </HoyFila>
           ) : (
             <>
-              <HoyFila fondo="var(--blue-light)" tinte="var(--blue)" icono={<ScanFace size={30} strokeWidth={1.7} aria-hidden />}>
-                <p className="text-base font-semibold text-balance" style={{ color: 'var(--text-1)' }}>Marca tu ingreso en el facial</p>
-                <p className="text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>Acércate al equipo de la entrada. Aparecerá aquí al instante.</p>
+              <HoyFila fondo="var(--blue-light)" tinte="var(--blue)" icono={<Fingerprint size={30} strokeWidth={1.7} aria-hidden />}>
+                <p className="text-base font-semibold text-balance" style={{ color: 'var(--text-1)' }}>Marca tu ingreso con tu huella</p>
+                <p className="text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>Pon tu dedo en el equipo de la entrada. Aparecerá aquí al instante.</p>
               </HoyFila>
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-[7px] text-[13px] font-semibold" style={{ background: 'var(--blue-light)', color: 'var(--blue)' }}>
-                  <span className="pulse-dot" aria-hidden /> Esperando tu marca
+                  <span className="pulse-dot" aria-hidden /> Esperando tu huella
                 </span>
                 {detalleEspera && <span className="text-xs text-right" style={{ color: TEXTO_DETALLE }}>{detalleEspera}</span>}
               </div>
+              <AvisoHuella icono={<ScanFace size={16} aria-hidden />} pequeno>
+                El rostro solo abre la puerta. La asistencia se marca con la huella.
+              </AvisoHuella>
             </>
           )}
         </motion.div>
       </AnimatePresence>
-      {!entrada && (
+      {/* Sin ingreso abierto (o con el día cerrado, para un reingreso en obra) se puede marcar fuera de la oficina. */}
+      {(!entrada || entrada.hora_salida) && (
         <div className="pt-3.5 border-t flex flex-col gap-2.5" style={{ borderColor: 'var(--surface-2)' }}>
           <p className="text-[13px] font-semibold" style={{ color: 'var(--text-2)' }}>
             {isOnline ? '¿No estás en la oficina? Marca desde:' : '¿No estás en la oficina? Se sube al reconectar:'}
@@ -4007,6 +4005,16 @@ function HoyCard({ entrada, isOnline, pais, detalleEspera, marcandoSalida, onObr
         </div>
       )}
     </section>
+  )
+}
+
+/** Recuadro gris con ícono: explica cómo se marca con el equipo. */
+function AvisoHuella({ icono, pequeno, children }: { icono?: React.ReactNode; pequeno?: boolean; children: React.ReactNode }) {
+  return (
+    <div className={`flex items-start gap-2.5 rounded-[14px] px-3.5 py-3 leading-snug ${pequeno ? 'text-xs' : 'text-[13px]'}`} style={{ background: 'var(--surface-2)', color: 'var(--text-2)' }}>
+      <span className="mt-px shrink-0" style={{ color: icono ? TEXTO_DETALLE : 'var(--blue)' }}>{icono ?? <Fingerprint size={18} aria-hidden />}</span>
+      <span>{children}</span>
+    </div>
   )
 }
 

@@ -5,13 +5,25 @@ Next.js 16 / React 19 / Tailwind v4 / framer-motion / anime.js, desplegado en Ve
 ## Reloj facial (ADMS)
 
 - `app/iclock/[...path]/route.ts` recibe al ZKTeco SenseFace M2F-LR (serie `UFS2261400067`; `ZK_DEVICE_SN` en Vercel reemplaza la lista). Rutas: `GET /iclock/cdata` (configuración), `POST /iclock/cdata?table=ATTLOG` (marcas), `GET /iclock/getrequest`.
-- Lógica pura y probada en `utils/zkteco.ts` (`node scripts/zkteco-check.mjs`): PIN = DNI (se prueba con cero inicial), marca = ingreso (`notas = "Escaner Oficina"`), con ingreso abierto se ignora, estado 1/5 = salida, reenvíos/dobles lecturas (2 min) y marcas de más de 24 h se descartan. Reingreso tras salida = PUNTUAL (como Android).
+- Lógica pura y probada en `utils/zkteco.ts` (`node scripts/zkteco-check.mjs`). PIN = DNI (se prueba con cero inicial). **Huella = asistencia, rostro = solo puerta**:
+  - Verificación 15 (rostro) → `solo-puerta`, no se registra nada.
+  - Huella sin ingreso abierto → ingreso (`notas = "Escaner Oficina"`); tras una salida es reingreso PUNTUAL (como Android).
+  - Huella con ingreso abierto de cualquier tipo (oficina, Obra, Externo, Nocturno) → salida.
+  - Marcas a menos de 30 min del último evento (doble lectura, reenvío, "por si acaso") y de más de 24 h → se descartan.
+- Requisito: cada trabajador con su huella registrada en el equipo y su DNI como número de usuario. Los códigos 1 = huella y 15 = rostro son los del protocolo PUSH; confirmarlos en los logs (`verif=`) con una marca real.
 - Logs: Vercel → runtime logs con `[zkteco]` (plan Hobby: solo 1 hora).
 
 ## PWA del trabajador (`app/escaner/page.tsx`)
 
 - Sin QR ni cámara (se quitó `@yudiel/react-qr-scanner`) y sin entrada de oficina sin conexión.
-- **Inicio = dashboard** (VISTA 1): `HoyCard` (espera del facial cada 5 s con la pestaña visible / ingreso con Ver fotocheck y Marcar salida → `handleSalida`), Obra/Externo/Nocturno dentro de la tarjeta Hoy, `SemanaCard`, `DatoTile` Ranking/Vacaciones, `ProximoCard`. El fotocheck (VISTA 2) se abre encima con "‹ Inicio" (`verFotocheck`).
+- **Inicio = dashboard** (VISTA 1): menú a la izquierda + saludo, `HoyCard`, `SemanaCard`, `DatoTile` Ranking/Vacaciones, `ProximoCard`. `HoyCard` recibe el registro de hoy (abierto o cerrado):
+  - Sin ingreso: "Marca tu ingreso con tu huella" + aviso "el rostro solo abre la puerta" + Obra/Externo/Nocturno.
+  - Ingreso con huella (`ingresoConHuella`): solo Ver fotocheck; la salida es con huella.
+  - Obra/Externo/Nocturno: Ver fotocheck + Marcar salida (`handleSalida`).
+  - Día cerrado: ingreso, salida, jornada; Obra/Externo/Nocturno para reingreso.
+- Consulta del equipo: con la pestaña visible, cada 5 s sin ingreso y cada 15 s con el día abierto o cerrado (detecta ingreso, salida y reingreso).
+- **Fotocheck** (VISTA 2, `verFotocheck`): credencial sin botones de salida, franja `.holo-strip` (en `globals.css`, quieta con `prefers-reduced-motion`) con la hora en segundos (`validoHoy`).
+- **Menú lateral**: sale por la izquierda (`drawerX` negativo; arrastrar a la derecha abre), cabecera clara, opciones con color, Soporte/RRHH fijos abajo.
 - Mismas reglas que Android: faltas como el Historial, ranking = llegadas de oficina hoy (Lima), vacaciones con `derivedVacationBalances`, feriados por `/api/feriados` (la tabla `sys_doc_cache` no es legible con la llave anónima).
 
 ## Panel RRHH
@@ -29,7 +41,7 @@ Next.js 16 / React 19 / Tailwind v4 / framer-motion / anime.js, desplegado en Ve
 
 1. Antes de programar cambios de UI: lienzo Design con antes/después y casos extremos; esperar su visto bueno. Lienzo actual: https://claude.ai/artifact/WkPDpW9xvvf5Kobk33Msws
 2. Implementar por partes y probar cada una en el navegador (celular y escritorio) con datos simulados (`page.route`), nunca escribiendo en producción.
-3. **No hacer push a `main` sin su confirmación** (es producción). El retiro del QR espera a que Diego confirme que todos están registrados en el facial con su DNI.
+3. **No hacer push a `main` sin su confirmación** (es producción). Publicar recién cuando Diego confirme que todos tienen su **huella** registrada en el equipo con su DNI (al publicar, el rostro deja de contar como asistencia).
 4. Al terminar, actualizar este archivo.
 
 ## Pruebas locales

@@ -158,8 +158,13 @@ body {
 
 input[type="file"], textarea { font-size: 16px; -webkit-appearance: none; }
 
-/* Punto "esperando marca" del ingreso facial: late sin mover la pantalla. */
+/* Punto "esperando tu huella": late sin mover la pantalla. */
 .pulse-dot { position: relative; width: 8px; height: 8px; border-radius: 9999px; background: currentColor; flex-shrink: 0; }
 .pulse-dot::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: currentColor; animation: pulse-ring 1.6s cubic-bezier(0.23, 1, 0.32, 1) infinite; }
 @keyframes pulse-ring { from { transform: scale(1); opacity: 0.45; } to { transform: scale(2.6); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .pulse-dot::after { animation: none; } }
+
+/* Franja "Válido hoy" del fotocheck: colores en movimiento para que una captura no sirva. */
+.holo-strip { background: linear-gradient(100deg, #EFF6FF, #ECFDF5, #F5F3FF, #FDF2F8, #EFF6FF); background-size: 300% 100%; animation: holo 6s linear infinite; }
+@keyframes holo { from { background-position: 0% 50%; } to { background-position: 300% 50%; } }
+@media (prefers-reduced-motion: reduce) { .holo-strip { animation: none; } }

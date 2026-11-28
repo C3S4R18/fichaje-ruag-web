@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
   try {
     for (const marca of parseAttlog(body)) {
       const resultado = await registrarMarca(marca)
-      console.log(`[zkteco] SN=${sn} PIN=${marca.pin} ${marca.at.toISOString()} estado=${marca.status} -> ${resultado}`)
+      console.log(`[zkteco] SN=${sn} PIN=${marca.pin} ${marca.at.toISOString()} estado=${marca.status} verif=${marca.verify} -> ${resultado}`)
     }
   } catch (error) {
     // 500 hace que el equipo reintente el lote; las marcas ya guardadas se descartan como duplicadas.
