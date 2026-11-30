@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { format, subDays } from 'date-fns'
-import { ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { ChevronRight, PanelLeftClose, PanelLeftOpen, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { supabase } from '@/utils/supabase/client'
 
@@ -15,7 +15,8 @@ type SidebarItem = {
   key: string
   title: string
   description: string
-  gif: string
+  gif?: string
+  icon?: ReactNode
   tone: SidebarTone
   href?: string
   badge?: number
@@ -103,7 +104,7 @@ export default function AdminSidebarShell({ children }: { children: ReactNode })
     }
   }, [hidden])
 
-  const triggerDashboardModal = (modal: 'excel' | 'feriado') => {
+  const triggerDashboardModal = (modal: 'excel' | 'feriado' | 'manual') => {
     setOpen(false)
     setMobileOpen(false)
     if (pathname === '/') {
@@ -115,6 +116,7 @@ export default function AdminSidebarShell({ children }: { children: ReactNode })
 
   const items = useMemo<SidebarItem[]>(() => [
     { key: 'inicio',          title: 'Dashboard',        description: 'Panel principal',     gif: '/ruag-logo.png',                 tone: 'blue',    href: '/' },
+    { key: 'manual',          title: 'Asistencia manual', description: 'Para quien no pudo marcar', icon: <UserPlus size={22} className="text-blue-600" />, tone: 'blue', onClick: () => triggerDashboardModal('manual') },
     { key: 'excel',           title: 'Excel',            description: 'Exportar asistencia', gif: '/icons-web/excel.gif',           tone: 'emerald', onClick: () => triggerDashboardModal('excel') },
     { key: 'vacaciones',      title: vacacionesPendientes > 0 ? 'Vacaciones' : 'Vacaciones', description: vacacionesPendientes > 0 ? `${vacacionesPendientes} pendiente(s)` : 'Solicitudes y saldos', gif: '/icons-web/vacaciones.gif', tone: 'orange', href: '/vacaciones', badge: vacacionesPendientes },
     { key: 'analitica',       title: 'Analitica',        description: 'Metricas y graficos', gif: '/icons-web/analitica.gif',       tone: 'indigo',  href: defaultMetricHref() },
@@ -290,7 +292,7 @@ function SidebarRow({ item, open, active, onNavigate }: { item: SidebarItem; ope
 
       {/* Icono tile */}
       <span className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-slate-200/70 transition group-hover:scale-105 dark:bg-slate-900 dark:ring-slate-700/60 ${active ? `shadow-md ${tone.halo}` : ''}`}>
-        <img src={item.gif} alt="" className="h-9 w-9 object-contain" />
+        {item.gif ? <img src={item.gif} alt="" className="h-9 w-9 object-contain" /> : item.icon}
         {!!item.badge && item.badge > 0 && (
           <span className="absolute -right-1 -top-1 flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-black text-white ring-2 ring-white dark:ring-slate-950">
             {item.badge > 9 ? '9+' : item.badge}

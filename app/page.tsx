@@ -14,12 +14,13 @@ import {
   Users, ShieldCheck, AlignLeft, MapPin, Map as MapIcon, Download,
   HardHat, Trash2, MessageSquareText, X, Sunrise, Sun, Sunset, MoonStar,
   Store, Moon, RefreshCw, Activity, BarChart3, TrendingUp, Trophy, Stethoscope,
-  Cake, Gift, PartyPopper, Laptop
+  Cake, Gift, PartyPopper, Laptop, Building2, Clock, Info
 } from 'lucide-react'
 import { Toaster, toast } from 'sonner'
 import LottiePlayer from '@/components/LottiePlayer'
 import CalendarPicker from '@/components/CalendarPicker'
-import { countryOf, timezoneOf, DEFAULT_COUNTRY } from '@/utils/countries'
+import { countryOf, timezoneOf, DEFAULT_COUNTRY, localDateKey, formatHourInCountry } from '@/utils/countries'
+import { type TipoManual, MOTIVOS_MANUAL, isoLocal, estadoManual, saleAlDiaSiguiente, jornadaMin, jornadaTexto, notaManual, notaSalidaManual, esManual } from '@/utils/manual'
 import CountryFlag from '@/components/CountryFlag'
 import MapGL, {
   Marker, NavigationControl, FullscreenControl, GeolocateControl, type MapRef
@@ -579,6 +580,7 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     const openExcel = () => setShowExportar(true)
+    const openManual = () => setShowManual(true)
     const openFeriado = () => {
       setFeriadoFecha(format(addDays(new Date(), 1), 'yyyy-MM-dd'))
       setShowFeriado(true)
@@ -586,14 +588,17 @@ export default function AdminDashboard() {
 
     window.addEventListener('ruag-open-excel', openExcel)
     window.addEventListener('ruag-open-feriado', openFeriado)
+    window.addEventListener('ruag-open-manual', openManual)
 
     const open = new URLSearchParams(window.location.search).get('open')
     if (open === 'excel') openExcel()
     if (open === 'feriado') openFeriado()
+    if (open === 'manual') openManual()
 
     return () => {
       window.removeEventListener('ruag-open-excel', openExcel)
       window.removeEventListener('ruag-open-feriado', openFeriado)
+      window.removeEventListener('ruag-open-manual', openManual)
     }
   }, [])
 
@@ -2441,7 +2446,7 @@ export default function AdminDashboard() {
 
       {/* Manual */}
       <AnimatePresence>
-        {showManual && <ModalManual onClose={() => setShowManual(false)} fechaBase={format(fechaActual, 'yyyy-MM-dd')} onSuccess={r => { setAsistencias(p => sortRecordsByStatus([r, ...p])); setShowManual(false) }} />}
+        {showManual && <ModalAsistenciaManual onClose={() => setShowManual(false)} onSuccess={() => { setShowManual(false); void fetchData(fechaActual) }} />}
       </AnimatePresence>
 
       <AnimatePresence>
@@ -2590,177 +2595,331 @@ export default function AdminDashboard() {
   )
 }
 
-// ─── ModalManual ─────────────────────────────────────────────────────────────
-// Permite múltiples registros por día — ya no bloquea si hay entradas previas
+// ─── ModalAsistenciaManual ───────────────────────────────────────────────────
+// RRHH registra la asistencia de quien no pudo marcar (sin celular, olvido, falla del equipo).
+// Si ese día tiene un ingreso sin salida, completa ese registro en vez de crear otro.
 
-type PerfilTrabajador = { dni: string; nombres_completos: string; area: string; foto_url: string }
+type PerfilTrabajador = { dni: string; nombres_completos: string; area: string; foto_url: string; pais?: string | null }
+type RegistroDia = { id: string; hora_ingreso: string; hora_salida: string | null; estado_ingreso: string; notas: string | null }
 
-function ModalManual({ onClose, fechaBase, onSuccess }: { onClose: () => void; fechaBase: string; onSuccess: (d: any) => void }) {
-  const [busq, setBusq]                   = useState('')
-  const [trabajadores, setTrabajadores]   = useState<PerfilTrabajador[]>([])
-  const [loadingP, setLoadingP]           = useState(true)
-  const [perfil, setPerfil]               = useState<PerfilTrabajador | null>(null)
-  const [showDrop, setShowDrop]           = useState(false)
-  const [hora, setHora]                   = useState('08:00')
-  const [saving, setSaving]               = useState(false)
-  const [turnosHoy, setTurnosHoy]         = useState(0)
-  const [checking, setChecking]           = useState(false)
-  const [fechaRegistro, setFechaRegistro] = useState(fechaBase)
+const TIPOS_MANUAL: { key: TipoManual; label: string; hint: string; Icon: typeof HardHat }[] = [
+  { key: 'oficina', label: 'Oficina', hint: 'Puntual 9:05', Icon: Building2 },
+  { key: 'obra',    label: 'Obra',    hint: 'Puntual 7:35', Icon: HardHat },
+  { key: 'externo', label: 'Externo', hint: 'Puntual 9:05', Icon: MapPin },
+]
+
+/** Origen legible de un registro: «Obra · Chilca (manual)», «Huella · Oficina»… */
+function origenRegistro(notas: string | null) {
+  const t = (notas ?? '').split('\n')[0]
+  if (!t || t.startsWith('Escaner Oficina')) return 'Huella · Oficina'
+  const limpio = t.replace(/\s*\[(GPS|Manual RRHH|OFFLINE|OFICINA)[^\]]*\]/g, '').trim()
+  const base = limpio.startsWith('Ingreso en:') ? `Obra · ${limpio.slice(11).trim()}`
+    : limpio.startsWith('Marcación Externa:') ? `Externo · ${limpio.slice(18).trim()}`
+    : limpio || 'Oficina'
+  return base + (esManual(notas) ? ' (manual)' : '')
+}
+
+function fechaCorta(dateKey: string) {
+  const [y, m, d] = dateKey.split('-').map(Number)
+  return format(new Date(y, m - 1, d), 'EEE d MMM', { locale: es }).replace('.', '')
+}
+
+function ModalAsistenciaManual({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
+  const [trabajadores, setTrabajadores] = useState<PerfilTrabajador[]>([])
+  const [loadingP, setLoadingP]         = useState(true)
+  const [busq, setBusq]                 = useState('')
+  const [perfil, setPerfil]             = useState<PerfilTrabajador | null>(null)
+  const [fechaSel, setFechaSel]         = useState<'hoy' | 'ayer' | 'otra'>('hoy')
+  const [fechaOtra, setFechaOtra]       = useState('')
+  const [registros, setRegistros]       = useState<RegistroDia[] | null>(null)
+  const [modoSel, setModo]              = useState<'salida' | 'ingreso'>('ingreso')
+  const [tipo, setTipo]                 = useState<TipoManual>('obra')
+  const [lugar, setLugar]               = useState('')
+  const [ingreso, setIngreso]           = useState('')
+  const [salida, setSalida]             = useState('')
+  const [motivo, setMotivo]             = useState<string | null>(null)
+  const [motivoOtro, setMotivoOtro]     = useState('')
+  const [intento, setIntento]           = useState(false)
+  const [saving, setSaving]             = useState(false)
 
   useEffect(() => {
-    supabase.from('fotocheck_perfiles').select('dni, nombres_completos, area, foto_url').order('nombres_completos')
+    supabase.from('fotocheck_perfiles').select('dni, nombres_completos, area, foto_url, pais').order('nombres_completos')
       .then(({ data }) => {
-        if (data) {
-          setTrabajadores(
-            data
-              .filter((item: any) => !isInactiveArea(item.area))
-              .map((item: any) => ({ ...item, area: getVisibleArea(item.area) }))
-          )
-        }
+        if (data) setTrabajadores(data.filter((t: any) => !isInactiveArea(t.area) && !String(t.dni).startsWith('EXCEL-')).map((t: any) => ({ ...t, area: getVisibleArea(t.area) })))
         setLoadingP(false)
       })
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', esc)
+    return () => window.removeEventListener('keydown', esc)
   }, [])
 
-  useEffect(() => {
-    if (!perfil) { setTurnosHoy(0); return }
-    setChecking(true)
-    const [y, m, d] = fechaRegistro.split('-')
-    const next = new Date(Number(y), Number(m) - 1, Number(d) + 1)
-    const nextStr = `${next.getFullYear()}-${String(next.getMonth()+1).padStart(2,'0')}-${String(next.getDate()).padStart(2,'0')}`
-    supabase.from('registro_asistencias').select('id', { count: 'exact', head: true })
-      .eq('dni', perfil.dni).gte('hora_ingreso', `${fechaRegistro}T05:00:00.000Z`).lt('hora_ingreso', `${nextStr}T05:00:00.000Z`)
-      .then(({ count }) => { setTurnosHoy(count ?? 0); setChecking(false) })
-  }, [perfil, fechaRegistro])
+  const pais = perfil?.pais ?? DEFAULT_COUNTRY
+  const tz = timezoneOf(pais)
+  const hoy = localDateKey(pais)
+  const ayer = format(subDays(new Date(`${hoy}T12:00:00`), 1), 'yyyy-MM-dd')
+  const fecha = fechaSel === 'hoy' ? hoy : fechaSel === 'ayer' ? ayer : fechaOtra
 
-  const filtrados = trabajadores.filter(t => t.nombres_completos.toLowerCase().includes(busq.toLowerCase()) || t.dni.includes(busq))
+  // Lo que ya tiene ese día
+  useEffect(() => {
+    if (!perfil || !fecha) { setRegistros(null); return }
+    let vivo = true
+    setRegistros(null)
+    supabase.from('registro_asistencias').select('id, hora_ingreso, hora_salida, estado_ingreso, notas')
+      .eq('dni', perfil.dni).eq('fecha', fecha).order('hora_ingreso')
+      .then(({ data }) => {
+        if (!vivo) return
+        const rows = (data ?? []) as RegistroDia[]
+        setRegistros(rows)
+        setModo(rows.some(r => !r.hora_salida && (r.estado_ingreso === 'PUNTUAL' || r.estado_ingreso === 'TARDANZA')) ? 'salida' : 'ingreso')
+      })
+    return () => { vivo = false }
+  }, [perfil?.dni, fecha])
+
+  const marcas = (registros ?? []).filter(r => r.estado_ingreso === 'PUNTUAL' || r.estado_ingreso === 'TARDANZA')
+  const abierto = [...marcas].reverse().find(r => !r.hora_salida) ?? null
+  const otros = (registros ?? []).filter(r => !marcas.includes(r))
+  const esReingreso = marcas.length > 0
+  const modo = abierto ? modoSel : 'ingreso'
+  const hhmm = (iso: string) => formatHourInCountry(iso, pais)
+
+  // Validación
+  const ahora = Date.now() + 5 * 60_000
+  const motivoFinal = motivo === 'Otro' ? motivoOtro.trim() : (motivo ?? '')
+  const ingresoIso = modo === 'ingreso' && ingreso && fecha ? isoLocal(fecha, ingreso, tz) : null
+  const salidaIso = (() => {
+    if (!salida || !fecha) return null
+    if (modo === 'salida' && abierto) {
+      const iso = isoLocal(fecha, salida, tz)
+      return Date.parse(iso) <= Date.parse(abierto.hora_ingreso) ? isoLocal(fecha, salida, tz, 1) : iso
+    }
+    return ingreso ? isoLocal(fecha, salida, tz, saleAlDiaSiguiente(ingreso, salida) ? 1 : 0) : null
+  })()
+  const jornada = modo === 'salida' && abierto && salidaIso
+    ? Math.round((Date.parse(salidaIso) - Date.parse(abierto.hora_ingreso)) / 60000)
+    : ingreso && salida ? jornadaMin(ingreso, salida) : null
+  const errFecha = !fecha ? 'Elige la fecha.' : fecha > hoy ? 'No se puede registrar una fecha futura.' : null
+  const errIngreso = modo === 'ingreso' && (!ingreso ? 'Pon la hora de ingreso.' : ingresoIso && Date.parse(ingresoIso) > ahora ? 'Esa hora todavía no llega.' : null)
+  const errSalida = modo === 'salida' && !salida ? 'Pon la hora de salida.'
+    : salidaIso && Date.parse(salidaIso) > ahora ? 'Esa hora de salida todavía no llega.'
+    : jornada !== null && jornada > 20 * 60 ? 'La jornada pasa de 20 horas: revisa las horas.' : null
+  const errMotivo = !motivoFinal ? (motivo === 'Otro' ? 'Escribe el motivo para poder guardar.' : 'Elige el motivo.') : null
+  const errores = [!perfil && 'Elige al trabajador.', errFecha, errIngreso, errSalida, errMotivo].filter(Boolean) as string[]
+  const estado = modo === 'ingreso' && ingreso ? estadoManual(tipo, ingreso, esReingreso) : null
 
   const save = async () => {
-    if (!perfil || !hora) { toast.error('Completa todos los campos'); return }
+    setIntento(true)
+    if (errores.length || !perfil || registros === null) return
     setSaving(true)
     try {
-      const [h, m] = hora.split(':').map(Number)
-      const d = new Date(fechaRegistro); d.setHours(h, m, 0)
-      const esReingreso = turnosHoy > 0
-      const isPuntual = esReingreso || h < 9 || (h === 9 && m <= 5)
-      const { data, error } = await supabase.from('registro_asistencias').insert({
-        dni: perfil.dni, nombres_completos: perfil.nombres_completos,
-        area: perfil.area, foto_url: perfil.foto_url ?? '', fecha: fechaRegistro,
-        hora_ingreso: d.toISOString(), estado_ingreso: isPuntual ? 'PUNTUAL' : 'TARDANZA',
-      }).select().single()
-      if (error) throw error
-      toast.success(`${isPuntual ? '✓ PUNTUAL' : '✗ TARDANZA'}${esReingreso ? ' · Reingreso' : ''}`)
-      onSuccess(data)
-    } catch (e: any) { toast.error(e.message); setSaving(false) }
+      if (modo === 'salida' && abierto) {
+        const { error } = await supabase.from('registro_asistencias')
+          .update({ hora_salida: salidaIso, notas: notaSalidaManual(abierto.notas, motivoFinal) }).eq('id', abierto.id)
+        if (error) throw error
+        toast.success(`Salida registrada · ${perfil.nombres_completos}`)
+      } else {
+        const { error } = await supabase.from('registro_asistencias').insert({
+          dni: perfil.dni, nombres_completos: perfil.nombres_completos, area: perfil.area, foto_url: perfil.foto_url ?? '',
+          fecha, hora_ingreso: ingresoIso, hora_salida: salidaIso, estado_ingreso: estado,
+          notas: notaManual(tipo, lugar, motivoFinal), pais,
+        })
+        if (error) throw error
+        toast.success(`${estado}${esReingreso ? ' · Reingreso' : ''} · ${perfil.nombres_completos}`)
+      }
+      onSuccess()
+    } catch (e: any) {
+      toast.error(e?.message || 'No se pudo guardar')
+      setSaving(false)
+    }
   }
 
-  return (
-    <motion.div className="fixed inset-0 z-[100] flex items-center justify-center p-4"
-      style={{ background: 'rgba(15,23,42,0.6)', backdropFilter: 'blur(10px)' }}
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-      onClick={e => { if (e.target === e.currentTarget) onClose() }}>
-      <motion.div className="bg-white dark:bg-slate-900 w-full max-w-sm rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden"
-        initial={{ scale: 0.92, y: 16 }} animate={{ scale: 1, y: 0 }}
-        transition={{ type: 'spring', stiffness: 500, damping: 32 }}
-        onClick={e => e.stopPropagation()}>
-        <div className="bg-gradient-to-r from-blue-600 to-indigo-600 h-1.5" />
-        <div className="p-5">
-          <div className="flex items-center justify-between mb-5">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-blue-100 dark:bg-blue-500/20 flex items-center justify-center text-blue-600"><UserPlus size={16} /></div>
-              <div>
-                <h3 className="font-black text-base text-slate-900 dark:text-white">Registro Manual</h3>
-                <p className="text-[10px] text-slate-400">Para cualquier fecha</p>
-              </div>
-            </div>
-            <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"><X size={15} /></button>
-          </div>
+  const filtrados = busq.trim()
+    ? trabajadores.filter(t => t.nombres_completos.toLowerCase().includes(busq.toLowerCase()) || t.dni.includes(busq.trim())).slice(0, 6)
+    : []
+  const lbl = 'flex items-center justify-between text-[11px] font-extrabold tracking-[0.1em] text-slate-500 dark:text-slate-400 uppercase mb-2'
+  const opt = (on: boolean) => `min-h-[44px] rounded-2xl border px-3 py-2 text-left transition-colors ${on ? 'border-2 border-blue-600 bg-blue-50 dark:bg-blue-500/10 px-[11px] py-[7px]' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800'}`
+  const campo = 'w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/50 px-3 text-sm font-semibold outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20'
+  const campoErr = 'border-red-500 bg-red-50 dark:bg-red-500/10'
+  const pill = 'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold tracking-wide'
+  const err = (t: string | null | false) => intento && t ? <p className="mt-1.5 text-xs font-semibold text-red-600 dark:text-red-400">{t}</p> : null
 
-          <div className="space-y-3">
-            <div>
-              <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Fecha del Registro</label>
+  return (
+    <motion.div className="fixed inset-0 z-[100] flex items-start sm:items-center justify-center p-0 sm:p-4"
+      style={{ background: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(8px)' }}
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}
+      onClick={e => { if (e.target === e.currentTarget) onClose() }}>
+      <motion.div role="dialog" aria-modal="true" aria-labelledby="manual-titulo"
+        className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 w-full sm:max-w-[520px] h-[100dvh] sm:h-auto sm:max-h-[calc(100dvh-32px)] sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden"
+        initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97 }}
+        transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+        onClick={e => e.stopPropagation()}>
+
+        <div className="flex items-center gap-3 px-4 sm:px-5 py-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="w-11 h-11 rounded-2xl bg-blue-50 dark:bg-blue-500/15 text-blue-600 flex items-center justify-center shrink-0"><UserPlus size={20} /></div>
+          <div className="flex-1 min-w-0">
+            <h3 id="manual-titulo" className="text-lg font-extrabold tracking-tight">Asistencia manual</h3>
+            <p className="text-[13px] text-slate-500 dark:text-slate-400">Para quien no pudo marcar ese día</p>
+          </div>
+          <button onClick={onClose} aria-label="Cerrar" className="w-11 h-11 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-500 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-700"><X size={18} /></button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 flex flex-col gap-5">
+          {/* Trabajador */}
+          <div>
+            <p className={lbl}>Trabajador {loadingP && <span className="normal-case tracking-normal font-semibold">cargando…</span>}</p>
+            {!perfil ? (
               <div className="relative">
-                <input
-                  type="date"
-                  value={fechaRegistro}
-                  max={format(new Date(), 'yyyy-MM-dd')}
-                  onChange={e => { if (e.target.value) setFechaRegistro(e.target.value) }}
-                  className="w-full bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 px-3 py-2.5 rounded-xl outline-none focus:border-blue-500 text-sm font-bold cursor-pointer"
-                />
-                {fechaRegistro !== fechaBase && (
-                  <span className="absolute right-9 top-1/2 -translate-y-1/2 text-[9px] font-black text-amber-500 bg-amber-50 dark:bg-amber-500/10 px-1.5 py-0.5 rounded">
-                    DÍA ANTERIOR
-                  </span>
-                )}
-              </div>
-            </div>
-            <div>
-              <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">
-                Trabajador {loadingP && <span className="text-blue-400 normal-case font-medium">(cargando...)</span>}
-              </label>
-              <div className="relative">
-                <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                <input type="text" value={busq} placeholder="Buscar por nombre o DNI..."
-                  onChange={e => { setBusq(e.target.value); setShowDrop(true); if (!e.target.value) setPerfil(null) }}
-                  onFocus={() => setShowDrop(true)}
-                  className={`w-full pl-8 pr-7 py-2.5 rounded-xl border text-sm font-medium outline-none transition-all ${perfil ? 'bg-blue-50 dark:bg-blue-500/10 border-blue-300 dark:border-blue-500/30' : 'bg-slate-50 dark:bg-slate-950/50 border-slate-200 dark:border-slate-800 focus:border-blue-500'}`} />
-                {perfil && <button onClick={() => { setPerfil(null); setBusq('') }} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400"><X size={12} /></button>}
-                {showDrop && !perfil && busq.length > 0 && (
-                  <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 max-h-44 overflow-y-auto">
-                    {filtrados.length === 0 ? <div className="p-3 text-xs text-slate-400 text-center">Sin resultados</div> :
-                      filtrados.slice(0, 6).map(t => (
-                        <button key={t.dni} onClick={() => { setPerfil(t); setBusq(t.nombres_completos); setShowDrop(false) }}
-                          className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors text-left">
-                          <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden shrink-0 flex items-center justify-center">
-                            {t.foto_url ? <img src={t.foto_url} alt="" className="w-full h-full object-cover" /> :
-                              <span className="text-[9px] font-black text-slate-500">{getInitials(t.nombres_completos)}</span>}
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-xs font-black text-slate-800 dark:text-slate-100 truncate uppercase">{t.nombres_completos}</p>
-                            <p className="text-[9px] text-slate-400">{t.dni} · {t.area}</p>
-                          </div>
-                        </button>
-                      ))
-                    }
+                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <input autoFocus type="text" value={busq} onChange={e => setBusq(e.target.value)} placeholder="Buscar por nombre o DNI…"
+                  aria-label="Buscar trabajador" className={`${campo} pl-9 ${intento ? campoErr : ''}`} />
+                {filtrados.length > 0 && (
+                  <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl z-10 max-h-64 overflow-y-auto">
+                    {filtrados.map(t => (
+                      <button key={t.dni} onClick={() => { setPerfil(t); setBusq('') }}
+                        className="w-full flex items-center gap-3 px-3 py-2 min-h-[48px] hover:bg-slate-50 dark:hover:bg-slate-800 text-left">
+                        <div className="w-9 h-9 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden shrink-0 flex items-center justify-center">
+                          {t.foto_url ? <img src={t.foto_url} alt="" className="w-full h-full object-cover" /> : <span className="text-[11px] font-extrabold text-slate-500">{getInitials(t.nombres_completos)}</span>}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold truncate uppercase">{t.nombres_completos}</p>
+                          <p className="text-xs text-slate-500 truncate">{t.dni} · {t.area}</p>
+                        </div>
+                      </button>
+                    ))}
                   </div>
                 )}
+                {busq.trim() && !loadingP && filtrados.length === 0 && <p className="mt-1.5 text-xs text-slate-500">Sin resultados</p>}
+                {err('Elige al trabajador.')}
               </div>
-              <AnimatePresence>
-                {perfil && (
-                  <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
-                    className="mt-2 p-2.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className="w-7 h-7 rounded-full bg-slate-200 overflow-hidden shrink-0">
-                        {perfil.foto_url ? <img src={perfil.foto_url} alt="" className="w-full h-full object-cover" /> :
-                          <div className="w-full h-full flex items-center justify-center text-[9px] font-black text-slate-500">{getInitials(perfil.nombres_completos)}</div>}
-                      </div>
-                      <p className="text-xs font-black text-slate-700 dark:text-slate-200 truncate uppercase">{perfil.nombres_completos}</p>
-                    </div>
-                    {checking ? <Loader2 size={12} className="animate-spin text-slate-400 shrink-0" /> : (
-                      <span className={`shrink-0 px-2 py-0.5 rounded text-[9px] font-black ${turnosHoy > 0 ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-400' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400'}`}>
-                        {turnosHoy > 0 ? `${turnosHoy} turno${turnosHoy > 1 ? 's' : ''} hoy` : 'Sin turnos'}
-                      </span>
-                    )}
-                  </motion.div>
+            ) : (
+              <div className="rounded-2xl border border-blue-200 dark:border-blue-500/30 bg-blue-50/40 dark:bg-blue-500/5 p-3 flex flex-col gap-2.5">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden shrink-0 flex items-center justify-center">
+                    {perfil.foto_url ? <img src={perfil.foto_url} alt="" className="w-full h-full object-cover" /> : <span className="text-sm font-extrabold text-slate-500">{getInitials(perfil.nombres_completos)}</span>}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-extrabold leading-snug uppercase line-clamp-2 break-words">{perfil.nombres_completos}</p>
+                    <p className="text-xs text-slate-500 truncate">DNI {perfil.dni}{pais !== DEFAULT_COUNTRY ? ` · ${countryOf(pais).name}` : ''} · {perfil.area}</p>
+                  </div>
+                  <button onClick={() => { setPerfil(null); setRegistros(null) }} className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold shrink-0">Cambiar</button>
+                </div>
+                {registros === null ? (
+                  <p className="flex items-center gap-2 text-xs text-slate-500"><Loader2 size={12} className="animate-spin" /> Revisando sus marcas…</p>
+                ) : abierto ? (
+                  <p className="flex gap-2 items-start rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200 px-3 py-2 text-[13px]">
+                    <Clock size={15} className="mt-0.5 shrink-0" /><span><b>Ingreso abierto: {hhmm(abierto.hora_ingreso)}</b> · {origenRegistro(abierto.notas)}. Falta su salida.</span>
+                  </p>
+                ) : marcas.length ? (
+                  <p className="flex gap-2 items-start rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-900 dark:text-indigo-200 px-3 py-2 text-[13px]">
+                    <Info size={15} className="mt-0.5 shrink-0" /><span>Ese día ya tiene <b>ingreso {hhmm(marcas[marcas.length - 1].hora_ingreso)}{marcas[marcas.length - 1].hora_salida ? ` y salida ${hhmm(marcas[marcas.length - 1].hora_salida!)}` : ''}</b>. Esto se guardará como <b>reingreso</b>.</span>
+                  </p>
+                ) : (
+                  <p className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400"><span className="w-2 h-2 rounded-full bg-slate-400" />{otros.length ? `Ese día figura con ${otros[0].estado_ingreso.toLowerCase()}` : 'Ese día no tiene marcas'}</p>
                 )}
-              </AnimatePresence>
-            </div>
-
-            <div>
-              <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Hora de Ingreso</label>
-              <input type="time" value={hora} onChange={e => setHora(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 px-3 py-2.5 rounded-xl outline-none focus:border-blue-500 text-sm" />
-              {hora && (() => {
-                const [h, m] = hora.split(':').map(Number)
-                const esRe = turnosHoy > 0
-                const p = esRe || h < 9 || (h === 9 && m <= 5)
-                return <p className={`text-[10px] font-black mt-1 ml-0.5 ${p ? 'text-emerald-600' : 'text-red-500'}`}>→ {p ? '✓ PUNTUAL' : '✗ TARDANZA'}{esRe ? ' (reingreso)' : ''}</p>
-              })()}
-            </div>
+              </div>
+            )}
           </div>
 
-          <button onClick={save} disabled={saving || !perfil}
-            className="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white font-black py-3 rounded-xl flex justify-center items-center gap-2 transition-all active:scale-95 disabled:opacity-50 text-sm tracking-wide">
-            {saving ? <Loader2 className="animate-spin" size={16} /> : 'REGISTRAR'}
+          {/* Fecha */}
+          <div>
+            <p className={lbl}>Fecha</p>
+            <div className="grid grid-cols-3 gap-2">
+              {([['hoy', 'Hoy', hoy], ['ayer', 'Ayer', ayer]] as const).map(([k, t, d]) => (
+                <button key={k} aria-pressed={fechaSel === k} onClick={() => setFechaSel(k)} className={opt(fechaSel === k)}>
+                  <span className="block text-sm font-bold">{t}</span><span className="block text-xs text-slate-500">{fechaCorta(d)}</span>
+                </button>
+              ))}
+              <label className={`${opt(fechaSel === 'otra')} cursor-pointer relative`}>
+                <span className="flex items-center gap-1.5 text-sm font-bold"><CalendarDays size={15} className="shrink-0" /> Otra</span>
+                <span className="block text-xs text-slate-500">{fechaSel === 'otra' && fechaOtra ? fechaCorta(fechaOtra) : 'Elegir'}</span>
+                <input type="date" max={hoy} value={fechaOtra} aria-label="Otra fecha"
+                  onChange={e => { setFechaOtra(e.target.value); setFechaSel('otra') }}
+                  onClick={e => { try { (e.target as HTMLInputElement).showPicker() } catch {} ; setFechaSel('otra') }}
+                  className="absolute inset-0 opacity-0 cursor-pointer" />
+              </label>
+            </div>
+            {err(errFecha)}
+          </div>
+
+          {/* Modo: si tiene ingreso abierto se ofrece completar la salida */}
+          {abierto && (
+            <div className="grid grid-cols-2 gap-2">
+              {([['salida', 'Registrar salida'], ['ingreso', 'Nuevo ingreso']] as const).map(([k, t]) => (
+                <button key={k} aria-pressed={modo === k} onClick={() => setModo(k)} className={`${opt(modo === k)} text-center text-sm font-bold`}>{t}</button>
+              ))}
+            </div>
+          )}
+
+          {modo === 'ingreso' ? (<>
+            <div>
+              <p className={lbl}>Tipo</p>
+              <div className="grid grid-cols-3 gap-2">
+                {TIPOS_MANUAL.map(({ key, label, hint, Icon }) => (
+                  <button key={key} aria-pressed={tipo === key} onClick={() => setTipo(key)} className={opt(tipo === key)}>
+                    <span className="flex items-center gap-1.5 text-sm font-bold"><Icon size={15} className={`shrink-0 max-[359px]:hidden ${tipo === key ? 'text-blue-600' : 'text-slate-500'}`} />{label}</span>
+                    <span className="block text-xs text-slate-500">{hint}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            {tipo !== 'oficina' && (
+              <div>
+                <p className={lbl}>{tipo === 'obra' ? 'Lugar' : 'Lugar o detalle'} <span className="normal-case tracking-normal font-semibold">Opcional</span></p>
+                <input value={lugar} onChange={e => setLugar(e.target.value)} maxLength={120} placeholder={tipo === 'obra' ? 'Ej. Obra Chilca' : 'Ej. Reunión con cliente'} className={campo} />
+              </div>
+            )}
+            <div>
+              <p className={lbl}>Horario <span className="normal-case tracking-normal font-semibold">Hora de {countryOf(pais).name}</span></p>
+              <div className="grid grid-cols-[1fr_20px_1fr] items-end gap-2">
+                <label className="block"><span className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5">Ingreso</span>
+                  <input type="time" value={ingreso} onChange={e => setIngreso(e.target.value)} className={`${campo} ${intento && errIngreso ? campoErr : ''}`} /></label>
+                <span className="h-11 flex items-center justify-center text-slate-400"><ChevronRight size={16} /></span>
+                <label className="block"><span className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5">Salida <span className="font-normal text-slate-500">(opcional)</span></span>
+                  <input type="time" value={salida} onChange={e => setSalida(e.target.value)} className={`${campo} ${intento && errSalida ? campoErr : ''}`} /></label>
+              </div>
+              <div className="flex flex-wrap gap-2 mt-2.5">
+                {estado && <span className={`${pill} ${estado === 'PUNTUAL' && !esReingreso ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300' : esReingreso ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300' : 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300'}`}>{esReingreso ? 'REINGRESO · PUNTUAL' : estado}</span>}
+                {ingreso && salida && saleAlDiaSiguiente(ingreso, salida) && <span className={`${pill} bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300`}>SALE AL DÍA SIGUIENTE</span>}
+                {jornada !== null && <span className={`${pill} bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300`}><Clock size={11} /> Jornada {jornadaTexto(jornada)}</span>}
+              </div>
+              {err(errIngreso)}{!errIngreso && err(errSalida)}
+            </div>
+          </>) : (
+            <div>
+              <p className={lbl}>Hora de salida <span className="normal-case tracking-normal font-semibold">Hora de {countryOf(pais).name}</span></p>
+              <input type="time" value={salida} onChange={e => setSalida(e.target.value)} aria-label="Hora de salida" className={`${campo} max-w-[200px] ${intento && errSalida ? campoErr : ''}`} />
+              {jornada !== null && jornada > 0 && <div className="mt-2.5"><span className={`${pill} bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300`}><Clock size={11} /> Jornada {jornadaTexto(jornada)}</span></div>}
+              {err(errSalida)}
+            </div>
+          )}
+
+          {/* Motivo */}
+          <div>
+            <p className={lbl}>Motivo <span className="normal-case tracking-normal font-semibold">Obligatorio</span></p>
+            <div className="flex flex-wrap gap-2">
+              {[...MOTIVOS_MANUAL, 'Otro'].map(m => (
+                <button key={m} aria-pressed={motivo === m} onClick={() => setMotivo(m)}
+                  className={`h-9 px-3.5 rounded-full border text-[13px] font-semibold transition-colors ${motivo === m ? 'bg-slate-900 border-slate-900 text-white dark:bg-white dark:border-white dark:text-slate-900' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>{m}</button>
+              ))}
+            </div>
+            {motivo === 'Otro' && <input autoFocus value={motivoOtro} onChange={e => setMotivoOtro(e.target.value)} maxLength={120} placeholder="Escribe el motivo…" aria-label="Motivo" className={`${campo} mt-2 bg-white dark:bg-slate-900 ${intento && !motivoOtro.trim() ? campoErr : ''}`} />}
+            {err(errMotivo)}
+          </div>
+
+          {perfil && registros !== null && (
+            <p className="flex gap-2 items-start rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/40 px-3.5 py-3 text-[13px] text-slate-700 dark:text-slate-300">
+              <Info size={15} className="mt-0.5 shrink-0 text-blue-600" />
+              <span>{modo === 'salida'
+                ? <>Se completa el registro que ya tiene (no se crea otro). En la lista aparecerá como <b>MANUAL</b>.</>
+                : <>Quedará con la etiqueta <b>MANUAL</b> y el motivo en la nota.{!salida && ' Si aún no sale, deja la salida vacía y regístrala después.'}</>}</span>
+            </p>
+          )}
+        </div>
+
+        <div className="flex gap-2.5 px-4 sm:px-5 py-4 border-t border-slate-100 dark:border-slate-800">
+          <button onClick={onClose} className="h-12 px-5 rounded-2xl border border-slate-200 dark:border-slate-700 font-bold text-sm">Cancelar</button>
+          <button onClick={save} disabled={saving || (intento && errores.length > 0) || (!!perfil && registros === null)}
+            className="flex-1 h-12 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:cursor-not-allowed transition-colors">
+            {saving ? <Loader2 className="animate-spin" size={16} /> : modo === 'salida' ? 'Registrar salida' : 'Registrar asistencia'}
           </button>
         </div>
       </motion.div>
@@ -2988,6 +3147,11 @@ function FotocheckRow({ data, index, modoEdicion, onActualizar, onCambiarEstado,
               <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black ${isPuntual ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400' : 'bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-400'}`}>
                 <span className={`w-1.5 h-1.5 rounded-full ${isPuntual ? 'bg-emerald-500' : 'bg-red-500'}`} />
                 {data.estado_ingreso}
+              </span>
+            )}
+            {esManual(data.notas) && (
+              <span title="Registrado a mano por RRHH" className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+                <UserPlus size={9} strokeWidth={3} /> MANUAL
               </span>
             )}
           </div>
