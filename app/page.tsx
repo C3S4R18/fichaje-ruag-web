@@ -14,7 +14,8 @@ import {
   Users, ShieldCheck, AlignLeft, MapPin, Map as MapIcon, Download,
   HardHat, Trash2, MessageSquareText, X, Sunrise, Sun, Sunset, MoonStar,
   Store, Moon, RefreshCw, Activity, BarChart3, TrendingUp, Trophy, Stethoscope,
-  Cake, Gift, PartyPopper, Laptop, Building2, Clock, Info
+  Cake, Gift, PartyPopper, Laptop, Building2, Clock, Info, Fingerprint, CalendarRange, ChevronDown,
+  Navigation, Inbox
 } from 'lucide-react'
 import { Toaster, toast } from 'sonner'
 import LottiePlayer from '@/components/LottiePlayer'
@@ -23,7 +24,7 @@ import { countryOf, timezoneOf, DEFAULT_COUNTRY, localDateKey, formatHourInCount
 import { type TipoManual, MOTIVOS_MANUAL, isoLocal, estadoManual, saleAlDiaSiguiente, jornadaMin, jornadaTexto, notaManual, notaSalidaManual, esManual } from '@/utils/manual'
 import CountryFlag from '@/components/CountryFlag'
 import MapGL, {
-  Marker, NavigationControl, FullscreenControl, GeolocateControl, type MapRef
+  Marker, NavigationControl, FullscreenControl, type MapRef
 } from 'react-map-gl/mapbox'
 import 'mapbox-gl/dist/mapbox-gl.css'
 
@@ -300,19 +301,63 @@ function getTimeOfDay(): TimeOfDay {
 
 function getTimeMeta(tod: TimeOfDay) {
   const map = {
-    dawn:  { title: 'Amanecer', icon: Sunrise,  chip: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20' },
-    day:   { title: 'Día',      icon: Sun,      chip: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/10 dark:text-sky-400 dark:border-sky-500/20' },
-    dusk:  { title: 'Atardecer',icon: Sunset,   chip: 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-500/10 dark:text-orange-400 dark:border-orange-500/20' },
-    night: { title: 'Noche',    icon: MoonStar, chip: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/10 dark:text-indigo-400 dark:border-indigo-500/20' },
+    dawn:  { title: 'Amanecer', icon: Sunrise,  tone: 'text-amber-500', chip: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20' },
+    day:   { title: 'Día',      icon: Sun,      tone: 'text-sky-500', chip: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/10 dark:text-sky-400 dark:border-sky-500/20' },
+    dusk:  { title: 'Atardecer',icon: Sunset,   tone: 'text-orange-500', chip: 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-500/10 dark:text-orange-400 dark:border-orange-500/20' },
+    night: { title: 'Noche',    icon: MoonStar, tone: 'text-indigo-400', chip: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/10 dark:text-indigo-400 dark:border-indigo-500/20' },
   }
   return map[tod]
 }
 
+const PARTICULAS = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'e', 'da', 'van', 'von'])
+
 function getInitials(name: string) {
   if (!name) return '??'
-  const w = name.trim().split(' ').filter(Boolean)
+  const w = name.trim().split(' ').filter(p => p && !PARTICULAS.has(p.toLowerCase()))
+  if (!w.length) return '??'
   return w.length === 1 ? w[0].substring(0, 2).toUpperCase() : (w[0][0] + w[1][0]).toUpperCase()
 }
+
+/** «MARÍA DE LOS ÁNGELES» → «María de los Ángeles». Solo para mostrar: en la base queda igual. */
+function nombrePropio(nombre?: string | null) {
+  const cap = (w: string) => w.replace(/(^|[-/])([a-zà-ÿ])/g, (_m, d: string, c: string) => d + c.toUpperCase())
+  return String(nombre ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+    .map((w, i) => (i > 0 && PARTICULAS.has(w) ? w : cap(w))).join(' ')
+}
+
+type OrigenKey = 'huella' | 'oficina' | 'obra' | 'externo' | 'nocturno' | 'remoto' | 'nota'
+
+/** Cómo se marcó el ingreso, según la nota del registro. */
+function origenDe(notas?: string | null): OrigenKey {
+  const n = (notas ?? '').trim()
+  if (n.startsWith('Escaner Oficina')) return 'huella'
+  const tipo = extraerDetalleNota(n).tipoMarcacion
+  if (tipo === 'ingreso_obra' || tipo === 'salida_obra') return 'obra'
+  if (tipo === 'externo' || tipo === 'nocturno' || tipo === 'remoto') return tipo
+  return 'oficina' // QR antiguo, manual de oficina, sin conexión de oficina o nota libre sobre un ingreso de oficina
+}
+
+const ORIGEN_UI: Record<OrigenKey, { label: string; Icon: typeof HardHat; cls: string; color: string }> = {
+  huella:   { label: 'Huella',   Icon: Fingerprint,       color: '#10B981', cls: 'text-slate-700 bg-slate-100 dark:text-slate-200 dark:bg-slate-800' },
+  oficina:  { label: 'Oficina',  Icon: Building2,         color: '#10B981', cls: 'text-slate-700 bg-slate-100 dark:text-slate-200 dark:bg-slate-800' },
+  obra:     { label: 'Obra',     Icon: HardHat,           color: '#F59E0B', cls: 'text-amber-800 bg-amber-50 dark:text-amber-300 dark:bg-amber-500/15' },
+  externo:  { label: 'Externo',  Icon: MapPin,            color: '#8B5CF6', cls: 'text-violet-700 bg-violet-50 dark:text-violet-300 dark:bg-violet-500/15' },
+  nocturno: { label: 'Nocturno', Icon: Moon,              color: '#0EA5E9', cls: 'text-sky-700 bg-sky-50 dark:text-sky-300 dark:bg-sky-500/15' },
+  remoto:   { label: 'Remoto',   Icon: Laptop,            color: '#14B8A6', cls: 'text-teal-700 bg-teal-50 dark:text-teal-300 dark:bg-teal-500/15' },
+  nota:     { label: 'Nota',     Icon: MessageSquareText, color: '#64748B', cls: 'text-slate-700 bg-slate-100 dark:text-slate-200 dark:bg-slate-800' },
+}
+
+const ESTADO_UI: Record<string, { label: string; cls: string; dot: string }> = {
+  PUNTUAL:           { label: 'Puntual',         dot: 'bg-emerald-500', cls: 'text-emerald-700 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-500/15' },
+  TARDANZA:          { label: 'Tardanza',        dot: 'bg-red-500',     cls: 'text-red-700 bg-red-50 dark:text-red-300 dark:bg-red-500/15' },
+  INASISTENCIA:      { label: 'Falta',           dot: 'bg-orange-500',  cls: 'text-orange-700 bg-orange-50 dark:text-orange-300 dark:bg-orange-500/15' },
+  'DESCANSO MEDICO': { label: 'Descanso médico', dot: 'bg-fuchsia-500', cls: 'text-fuchsia-700 bg-fuchsia-50 dark:text-fuchsia-300 dark:bg-fuchsia-500/15' },
+  VACACIONES:        { label: 'Vacaciones',      dot: 'bg-cyan-500',    cls: 'text-cyan-700 bg-cyan-50 dark:text-cyan-300 dark:bg-cyan-500/15' },
+  FERIADO:           { label: 'Feriado',         dot: 'bg-teal-500',    cls: 'text-teal-700 bg-teal-50 dark:text-teal-300 dark:bg-teal-500/15' },
+  'SIN MARCAR':      { label: 'Sin marcar',      dot: 'bg-slate-400',   cls: 'text-slate-600 bg-slate-100 dark:text-slate-300 dark:bg-slate-800' },
+}
+
+const EMPRESA_DOT: Record<string, string> = { RUAG: '#16A34A', ARUG: '#2563EB', CG: '#D97706' }
 
 function calcHoras(ingreso: string, salida: string | null): string {
   const mins = calcMinutos(ingreso, salida)
@@ -441,34 +486,6 @@ function getMarkerTone(tipo: TipoMarcacion) {
   }
 }
 
-// ─── Theme Switch ─────────────────────────────────────────────────────────────
-
-const ThemeSwitch = ({ isDark, onToggle }: { isDark: boolean; onToggle: () => void }) => (
-  <div className="relative transform scale-[0.6] sm:scale-75 origin-right">
-    <style dangerouslySetInnerHTML={{ __html: `
-      .ts{--s:20px;--cw:5.625em;--ch:2.5em;--cr:6.25em;--lbg:#3D7EAE;--nbg:#1D1F2C;--cd:3.375em;--sd:2.125em;--sun:#ECCA2F;--moon:#C4C9D1;--spot:#959DB1;--co:calc((var(--cd) - var(--ch)) / 2 * -1);--t:.5s cubic-bezier(0,-0.02,.4,1.25);--ct:.3s cubic-bezier(0,-0.02,.35,1.17)}
-      .ts,.ts *,.ts *::before,.ts *::after{box-sizing:border-box;margin:0;padding:0;font-size:var(--s)}
-      .ts__c{width:var(--cw);height:var(--ch);background:var(--lbg);border-radius:var(--cr);overflow:hidden;cursor:pointer;box-shadow:0em -.062em .062em rgba(0,0,0,.25);transition:var(--t);position:relative;display:block}
-      .ts__i{display:none}.ts__cc{width:var(--cd);height:var(--cd);background:rgba(255,255,255,.1);position:absolute;left:var(--co);top:var(--co);border-radius:var(--cr);display:flex;transition:var(--ct);pointer-events:none}
-      .ts__sm{pointer-events:auto;position:relative;z-index:2;width:var(--sd);height:var(--sd);margin:auto;border-radius:var(--cr);background:var(--sun);filter:drop-shadow(.062em .125em .125em rgba(0,0,0,.25));overflow:hidden;transition:var(--t)}
-      .ts__m{transform:translateX(100%);width:100%;height:100%;background:var(--moon);border-radius:inherit;transition:var(--t);position:relative}
-      .ts__sp{position:absolute;top:.75em;left:.312em;width:.75em;height:.75em;border-radius:var(--cr);background:var(--spot)}
-      .ts__sp:nth-of-type(2){width:.375em;height:.375em;top:.937em;left:1.375em}.ts__sp:nth-last-of-type(3){width:.25em;height:.25em;top:.312em;left:.812em}
-      .ts__cl{width:1.25em;height:1.25em;background:#F3FDFF;border-radius:var(--cr);position:absolute;bottom:-.625em;left:.312em;box-shadow:.937em .312em #F3FDFF,-.312em -.312em #AACADF,1.437em .375em #F3FDFF,.5em -.125em #AACADF,2.187em 0 #F3FDFF,1.25em -.062em #AACADF,2.937em .312em #F3FDFF,2em -.312em #AACADF,3.625em -.062em #F3FDFF,2.625em 0em #AACADF,4.5em -.312em #F3FDFF,3.375em -.437em #AACADF,4.625em -1.75em 0 .437em #F3FDFF,4em -.625em #AACADF,4.125em -2.125em 0 .437em #AACADF;transition:.5s cubic-bezier(0,-0.02,.4,1.25)}
-      .ts__i:checked+.ts__c{background:var(--nbg)}.ts__i:checked+.ts__c .ts__cc{left:calc(100% - var(--co) - var(--cd))}.ts__i:checked+.ts__c .ts__m{transform:translate(0)}.ts__i:checked+.ts__c .ts__cl{bottom:-4.062em}
-    ` }} />
-    <label className="ts">
-      <input type="checkbox" className="ts__i" checked={isDark} onChange={onToggle} />
-      <div className="ts__c">
-        <div className="ts__cl" />
-        <div className="ts__cc">
-          <div className="ts__sm"><div className="ts__m"><div className="ts__sp" /><div className="ts__sp" /><div className="ts__sp" /></div></div>
-        </div>
-      </div>
-    </label>
-  </div>
-)
-
 // ─── Loader ───────────────────────────────────────────────────────────────────
 
 const CustomLoader = ({ text = 'Cargando...' }: { text?: string }) => (
@@ -484,31 +501,183 @@ const CustomLoader = ({ text = 'Cargando...' }: { text?: string }) => (
 
 // ─── Clock ────────────────────────────────────────────────────────────────────
 
-function LiveClock() {
+function LiveClock({ sub }: { sub: string }) {
   const [time, setTime] = useState(new Date())
   useEffect(() => { const t = setInterval(() => setTime(new Date()), 1000); return () => clearInterval(t) }, [])
   const text = new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(time)
   return (
-    <div className="flex flex-col items-end">
-      <span className="text-xl lg:text-2xl font-black text-slate-800 dark:text-white tracking-tighter tabular-nums">{text}</span>
-      <span className="text-emerald-600 dark:text-emerald-400 font-black tracking-widest uppercase text-[8px] mt-0.5">Hora Lima</span>
+    <div>
+      <p className="text-xl font-extrabold tracking-tight tabular-nums leading-none text-slate-900 dark:text-white">{text}</p>
+      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{sub}</p>
     </div>
   )
 }
 
-// ─── Stat Card ────────────────────────────────────────────────────────────────
+// ─── Piezas del panel ─────────────────────────────────────────────────────────
 
-function StatCard({ title, value, icon, color, sub }: { title: string; value: number | string; icon: React.ReactNode; color: string; sub?: string }) {
+type Resumen = {
+  total: number; marcaron: number; puntual: number; tarde: number; otros: number; faltas: number; sinMarcar: number
+  conSalida: number; abiertos: number; medianaTarde: string | null; porOrigen: Partial<Record<OrigenKey, number>>; manuales: number
+}
+
+const CARD = 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[20px] shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
+const ICON_BTN = 'h-10 w-10 shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-35 disabled:pointer-events-none'
+const BTN = 'h-10 px-3.5 shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors'
+const AVATAR_TONOS = [
+  'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300', 'bg-pink-100 text-pink-700 dark:bg-pink-500/20 dark:text-pink-300',
+  'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-300', 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300',
+  'bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300', 'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300',
+  'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
+]
+
+function Avatar({ foto, nombre, dni, size = 36 }: { foto?: string | null; nombre: string; dni?: string; size?: number }) {
+  const semilla = Number(String(dni ?? '').replace(/\D/g, '').slice(-3)) || nombre.length
   return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} whileHover={{ y: -1 }}
-      className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4 overflow-hidden relative group">
-      <div className={`w-11 h-11 rounded-xl ${color} text-white flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-transform`}>{icon}</div>
-      <div className="min-w-0 flex-1">
-        <p className="text-[9px] font-black text-slate-400 uppercase tracking-[0.12em] truncate">{title}</p>
-        <p className="text-3xl font-black text-slate-800 dark:text-white leading-none mt-0.5 tabular-nums">{value}</p>
-        {sub && <p className="text-[9px] text-slate-400 font-medium mt-0.5 truncate">{sub}</p>}
+    <div className={`rounded-full overflow-hidden shrink-0 flex items-center justify-center font-bold ${foto ? 'bg-slate-200 dark:bg-slate-700' : AVATAR_TONOS[semilla % AVATAR_TONOS.length]}`}
+      style={{ width: size, height: size, fontSize: Math.max(9, Math.round(size * 0.36)) }}>
+      {foto ? <img src={foto} alt="" loading="lazy" className="w-full h-full object-cover" /> : getInitials(nombre)}
+    </div>
+  )
+}
+
+function EstadoVacio({ icon, titulo, texto, accion }: { icon: React.ReactNode; titulo: string; texto: string; accion?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col items-center justify-center gap-2 px-6 py-16 text-center">
+      <span className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center">{icon}</span>
+      <p className="text-[15px] font-bold text-slate-900 dark:text-white">{titulo}</p>
+      <p className="text-sm text-slate-500 dark:text-slate-400 max-w-sm">{texto}</p>
+      {accion && <div className="mt-2">{accion}</div>}
+    </div>
+  )
+}
+
+function FiltroSelect({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: { v: string; l: string }[] }) {
+  return (
+    <label className="relative h-10 grow basis-[calc(50%-4px)] sm:grow-0 sm:basis-auto min-w-0 order-3 sm:order-none inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
+      <span className="pl-3 pointer-events-none">{label}:</span>
+      <select value={value} onChange={e => onChange(e.target.value)} aria-label={label}
+        className="appearance-none bg-transparent h-full pl-1 pr-8 outline-none cursor-pointer text-slate-800 dark:text-slate-100 min-w-0 flex-1 sm:flex-none sm:max-w-[170px] truncate">
+        {options.map(o => <option key={o.v} value={o.v}>{o.l}</option>)}
+      </select>
+      <ChevronDown size={14} className="absolute right-2.5 pointer-events-none text-slate-400" />
+    </label>
+  )
+}
+
+function KpiBand({ r, esHoy, onSinMarcar }: { r: Resumen; esHoy: boolean; onSinMarcar: () => void }) {
+  const pct = (n: number, d: number) => (d ? Math.round((n * 100) / d) : 0)
+  const segmentos = [
+    { n: r.puntual, c: 'bg-emerald-500', l: 'puntual', dot: 'text-emerald-500' },
+    { n: r.tarde, c: 'bg-red-500', l: 'tarde', dot: 'text-red-500' },
+    { n: r.otros, c: 'bg-violet-400', l: 'justificados', dot: 'text-violet-400' },
+    ...(!esHoy ? [{ n: r.faltas, c: 'bg-orange-400', l: 'faltas', dot: 'text-orange-400' }] : []),
+  ]
+  const chicas: { label: string; n: number; sub: string; color: string; onClick?: () => void }[] = [
+    { label: 'Puntuales', n: r.puntual, sub: r.marcaron ? `${pct(r.puntual, r.marcaron)}% de los que marcaron` : 'Aún nadie marcó', color: 'bg-emerald-500' },
+    { label: 'Tardanzas', n: r.tarde, sub: r.tarde ? `${pct(r.tarde, r.marcaron)}% · mediana ${r.medianaTarde}` : 'Nadie llegó tarde', color: 'bg-red-500' },
+    { label: 'Con salida', n: r.conSalida, sub: r.abiertos ? `${r.abiertos} ${esHoy ? 'aún dentro' : 'sin salida'}` : 'Sin pendientes', color: 'bg-slate-500' },
+    esHoy
+      ? { label: 'Sin marcar', n: r.sinMarcar, sub: r.sinMarcar ? 'Ver quiénes →' : 'Todos marcaron', color: 'bg-slate-300 dark:bg-slate-600', onClick: r.sinMarcar ? onSinMarcar : undefined }
+      : { label: 'Faltas', n: r.faltas, sub: r.faltas ? 'Sin justificar' : 'Nadie faltó', color: 'bg-orange-500' },
+  ]
+  if (r.otros) chicas.push({ label: 'Justificados', n: r.otros, sub: 'Descanso, vacaciones o feriado', color: 'bg-violet-400' })
+  const movil = [
+    { l: 'Puntual', n: r.puntual, c: 'text-emerald-700 dark:text-emerald-400' }, { l: 'Tarde', n: r.tarde, c: 'text-red-700 dark:text-red-400' },
+    { l: 'Salida', n: r.conSalida, c: 'text-slate-900 dark:text-white' }, esHoy ? { l: 'Sin marcar', n: r.sinMarcar, c: 'text-slate-500' } : { l: 'Faltas', n: r.faltas, c: 'text-orange-700 dark:text-orange-400' },
+  ]
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-3 xl:[grid-template-columns:minmax(300px,1.6fr)_repeat(var(--kc),minmax(0,1fr))] gap-3"
+      style={{ ['--kc' as any]: chicas.length }}>
+      <div className={`${CARD} col-span-2 sm:col-span-3 xl:col-span-1 px-4 sm:px-[18px] py-4 flex flex-col gap-2.5 min-w-0`}>
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{esHoy ? 'Marcaron hoy' : 'Marcaron'}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{pct(r.marcaron, r.total)}% del equipo</p>
+        </div>
+        <p className="text-[28px] font-extrabold tracking-tight tabular-nums leading-none text-slate-900 dark:text-white">
+          {r.marcaron} <span className="text-base font-semibold text-slate-500 dark:text-slate-400">de {r.total}</span>
+        </p>
+        <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex" role="img"
+          aria-label={segmentos.map(sg => `${sg.n} ${sg.l}`).join(', ') + (esHoy ? `, ${r.sinMarcar} sin marcar` : '')}>
+          {segmentos.map(sg => sg.n > 0 && <span key={sg.l} className={sg.c} style={{ width: `${(sg.n * 100) / Math.max(1, r.total)}%` }} />)}
+        </div>
+        <div className="hidden sm:flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+          {segmentos.filter(sg => sg.n > 0 || sg.l !== 'justificados').map(sg => <span key={sg.l} className="whitespace-nowrap"><b className={sg.dot}>●</b> {sg.n} {sg.l}</span>)}
+          {esHoy && <span className="whitespace-nowrap"><b className="text-slate-400">○</b> {r.sinMarcar} sin marcar</span>}
+        </div>
+        <div className="grid grid-cols-4 gap-1 text-center sm:hidden pt-1">
+          {movil.map(m => (
+            <div key={m.l}><p className={`text-base font-extrabold tabular-nums ${m.c}`}>{m.n}</p><p className="text-[11px] text-slate-500 dark:text-slate-400">{m.l}</p></div>
+          ))}
+        </div>
       </div>
-    </motion.div>
+      {chicas.map(c => {
+        const inner = (
+          <>
+            <span className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400"><span className={`w-2 h-2 rounded-[3px] ${c.color}`} />{c.label}</span>
+            <span className="text-[28px] font-extrabold tracking-tight tabular-nums leading-none text-slate-900 dark:text-white">{c.n}</span>
+            <span className={`text-xs truncate ${c.onClick ? 'text-blue-600 dark:text-blue-400 font-semibold' : 'text-slate-500 dark:text-slate-400'}`}>{c.sub}</span>
+          </>
+        )
+        const cls = `${CARD} hidden sm:flex flex-col gap-1.5 px-[18px] py-4 min-w-0 text-left`
+        return c.onClick
+          ? <button key={c.label} onClick={c.onClick} className={`${cls} hover:border-blue-300 dark:hover:border-blue-500/50 transition-colors`}>{inner}</button>
+          : <div key={c.label} className={cls}>{inner}</div>
+      })}
+    </div>
+  )
+}
+
+function ComoMarcaron({ r }: { r: Resumen }) {
+  const orden: OrigenKey[] = ['huella', 'oficina', 'obra', 'externo', 'nocturno', 'remoto', 'nota']
+  const filas = orden.filter(k => r.porOrigen[k])
+  return (
+    <section className={`${CARD} px-[18px] py-4`}>
+      <h2 className="text-sm font-bold text-slate-900 dark:text-white mb-1">Cómo marcaron</h2>
+      {filas.length === 0 && <p className="text-sm text-slate-500 dark:text-slate-400 py-1.5">Aún nadie marcó este día.</p>}
+      {filas.map(k => {
+        const { label, Icon, color } = ORIGEN_UI[k]
+        return (
+          <div key={k} className="flex items-center gap-2.5 py-1.5">
+            <Icon size={16} style={{ color: k === 'huella' || k === 'oficina' ? undefined : color }} className="shrink-0 text-slate-500 dark:text-slate-400" />
+            <span className="flex-1 text-sm text-slate-600 dark:text-slate-300">{k === 'huella' ? 'Huella · oficina' : label}</span>
+            <span className="text-sm font-bold tabular-nums text-slate-900 dark:text-white">{r.porOrigen[k]}</span>
+          </div>
+        )
+      })}
+      {r.manuales > 0 && (
+        <div className="flex items-center gap-2.5 py-1.5 border-t border-slate-100 dark:border-slate-800 mt-1 pt-2.5">
+          <UserPlus size={16} className="shrink-0 text-blue-600 dark:text-blue-400" />
+          <span className="flex-1 text-sm text-slate-600 dark:text-slate-300">Cargados por RRHH</span>
+          <span className="text-sm font-bold tabular-nums text-slate-900 dark:text-white">{r.manuales}</span>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function CumpleCard({ hoy, proximos, verTodos, onVerTodos }: { hoy: BirthdayItem[]; proximos: BirthdayItem[]; verTodos: boolean; onVerTodos: () => void }) {
+  const lista = [...hoy, ...proximos]
+  if (!lista.length) return null
+  return (
+    <section className={`${CARD} px-[18px] py-4`}>
+      <div className="flex items-center justify-between mb-1">
+        <h2 className="text-sm font-bold text-slate-900 dark:text-white">Cumpleaños</h2>
+        {lista.length > 4 && <button onClick={onVerTodos} className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline">{verTodos ? 'Ver menos' : 'Ver todos'}</button>}
+      </div>
+      <div className={verTodos ? 'max-h-[440px] overflow-y-auto -mr-2 pr-2' : ''}>
+        {(verTodos ? lista : lista.slice(0, 4)).map(c => (
+          <div key={c.dni} className="flex items-center gap-2.5 py-1.5">
+            <Avatar foto={c.foto} nombre={c.nombre} dni={c.dni} size={32} />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold truncate text-slate-800 dark:text-slate-100">{nombrePropio(c.nombre)}</p>
+              <p className={`text-xs ${c.isToday ? 'text-pink-600 dark:text-pink-400 font-semibold' : 'text-slate-500 dark:text-slate-400'}`}>
+                {c.isToday ? `Hoy${c.turningAge ? ` · ${c.turningAge} años` : ''}` : `${c.label} · en ${c.daysUntil} día${c.daysUntil === 1 ? '' : 's'}`}
+              </p>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -530,9 +699,6 @@ export default function AdminDashboard() {
   const [showExportar, setShowExportar]   = useState(false)
   const [showManual, setShowManual]       = useState(false)
   const [showFeriado, setShowFeriado]     = useState(false)
-  const [sidebarOpen, setSidebarOpen]     = useState(false)
-  const actionAlign = 'justify-center px-0'
-  const actionLabel = 'sr-only'
   const [feriadoFecha, setFeriadoFecha]   = useState(format(addDays(new Date(), 1), 'yyyy-MM-dd'))
   const [feriadoMotivo, setFeriadoMotivo] = useState('Feriado')
   const [feriadoSaving, setFeriadoSaving] = useState(false)
@@ -569,6 +735,12 @@ export default function AdminDashboard() {
   const pendingDescansosRef = useRef(0)
   const [cumpleHoy, setCumpleHoy] = useState<BirthdayItem[]>([])
   const [cumpleProximos, setCumpleProximos] = useState<BirthdayItem[]>([])
+  const [perfilesActivos, setPerfilesActivos] = useState<any[]>([])
+  const [verTodosCumple, setVerTodosCumple] = useState(false)
+  const [seleccionMapa, setSeleccionMapa] = useState<string | null>(null)
+  const [tiposOcultos, setTiposOcultos] = useState<string[]>([])
+  const [busqMapa, setBusqMapa] = useState('')
+  const [verOficinaMapa, setVerOficinaMapa] = useState(false)
   const cumpleNotifiedRef = useRef(false)
 
   useEffect(() => {
@@ -775,6 +947,7 @@ export default function AdminDashboard() {
         pais: r.pais ?? (perfilByDni.get(String(r.dni)) as any)?.pais ?? DEFAULT_COUNTRY,
       }))
     setAsistencias(sortRecordsByStatus(conEmpresa))
+    setPerfilesActivos(perfiles)
     setLoading(false)
     if (isInitialLoad) setTimeout(() => setIsInitialLoad(false), 400)
   }
@@ -967,18 +1140,82 @@ export default function AdminDashboard() {
 
   const areas = useMemo(() => ['TODAS', ...Array.from(new Set(asistencias.map(a => a.area).filter(Boolean))).sort()], [asistencias])
 
-  const filtradas = useMemo(() => {
-    const q = busqueda.toLowerCase()
+  const esHoy = isToday(fechaActual)
 
-    return sortRecordsByStatus(asistencias
-      .filter(a =>
-        (!q || a.nombres_completos?.toLowerCase().includes(q) || a.dni?.includes(q)) &&
-        (filtroArea === 'TODAS' || a.area === filtroArea) &&
-        (filtroEstado === 'TODOS' || a.estado_ingreso === filtroEstado) &&
-        (filtroEmpresa === 'TODAS' ||
-          (filtroEmpresa === 'SIN' ? !a.empresa : a.empresa === filtroEmpresa))
-      ))
-  }, [asistencias, busqueda, filtroArea, filtroEstado, filtroEmpresa])
+  // Hoy: quienes aún no tienen ningún registro (los días pasados ya salen como inasistencia).
+  const sinMarcarRows = useMemo<AsistenciaRecord[]>(() => {
+    if (!esHoy) return []
+    const con = new Set(asistencias.map(a => String(a.dni)))
+    const fecha = format(fechaActual, 'yyyy-MM-dd')
+    return perfilesActivos
+      .filter(p => !con.has(String(p.dni)))
+      .map(p => ({
+        id: `sin-marca-${p.dni}`, dni: String(p.dni), fecha, hora_ingreso: '', hora_salida: null, estado_ingreso: 'SIN MARCAR',
+        nombres_completos: p.nombres_completos, area: getVisibleArea(p.area), foto_url: p.foto_url ?? '', notas: null,
+        empresa: p.empresa ?? null, pais: p.pais ?? DEFAULT_COUNTRY, _sinMarca: true,
+      }))
+      .sort((a, b) => a.nombres_completos.localeCompare(b.nombres_completos))
+  }, [esHoy, asistencias, perfilesActivos, fechaActual])
+
+  // Búsqueda, área y empresa (sin el estado): base de la lista y de los contadores de las pestañas.
+  const pasaFiltros = (a: AsistenciaRecord) => {
+    const q = busqueda.toLowerCase().trim()
+    return (!q || a.nombres_completos?.toLowerCase().includes(q) || a.dni?.includes(q)) &&
+      (filtroArea === 'TODAS' || a.area === filtroArea) &&
+      (filtroEmpresa === 'TODAS' || (filtroEmpresa === 'SIN' ? !a.empresa : a.empresa === filtroEmpresa))
+  }
+  const base = useMemo(() => asistencias.filter(pasaFiltros), [asistencias, busqueda, filtroArea, filtroEmpresa])
+  const baseSinMarcar = useMemo(() => sinMarcarRows.filter(pasaFiltros), [sinMarcarRows, busqueda, filtroArea, filtroEmpresa])
+
+  const filtradas = useMemo(() => {
+    if (filtroEstado === 'SIN MARCAR') return baseSinMarcar
+    return sortRecordsByStatus(base.filter(a => filtroEstado === 'TODOS' || a.estado_ingreso === filtroEstado))
+  }, [base, baseSinMarcar, filtroEstado])
+
+  const tabsEstado = useMemo(() => {
+    const n = (e: string) => base.filter(a => a.estado_ingreso === e).length
+    const tabs = [
+      { id: 'TODOS', label: 'Todos', n: base.length },
+      { id: 'PUNTUAL', label: 'Puntuales', n: n('PUNTUAL') },
+      { id: 'TARDANZA', label: 'Tardanzas', n: n('TARDANZA') },
+    ]
+    if (esHoy) tabs.push({ id: 'SIN MARCAR', label: 'Sin marcar', n: baseSinMarcar.length })
+    for (const [id, label] of [['INASISTENCIA', 'Faltas'], ['DESCANSO MEDICO', 'Descanso'], ['VACACIONES', 'Vacaciones'], ['FERIADO', 'Feriado']] as const) {
+      if (n(id) > 0 || filtroEstado === id) tabs.push({ id, label, n: n(id) })
+    }
+    return tabs
+  }, [base, baseSinMarcar, esHoy, filtroEstado])
+
+  // Volver a «Todos» si la pestaña elegida deja de existir (p. ej. Sin marcar al ir a otro día).
+  useEffect(() => { if (!tabsEstado.some(t => t.id === filtroEstado)) setFiltroEstado('TODOS') }, [tabsEstado, filtroEstado])
+
+  /** Por persona: su primer ingreso del día decide si llegó puntual o tarde. */
+  const resumen = useMemo(() => {
+    const porDni = new Map<string, AsistenciaRecord[]>()
+    for (const a of asistencias) porDni.set(String(a.dni), [...(porDni.get(String(a.dni)) ?? []), a])
+    let puntual = 0, tarde = 0, otros = 0, faltas = 0
+    const horasTarde: string[] = []
+    for (const regs of porDni.values()) {
+      const marcas = regs.filter(r => r.estado_ingreso === 'PUNTUAL' || r.estado_ingreso === 'TARDANZA')
+        .sort((x, y) => Date.parse(x.hora_ingreso) - Date.parse(y.hora_ingreso))
+      if (marcas.length) {
+        if (marcas[0].estado_ingreso === 'PUNTUAL') puntual++
+        else { tarde++; horasTarde.push(horaEnPais(marcas[0].hora_ingreso, marcas[0].pais)) }
+      } else if (regs.some(r => r.estado_ingreso === 'INASISTENCIA')) faltas++
+      else otros++
+    }
+    horasTarde.sort()
+    const presencias = asistencias.filter(a => a.estado_ingreso === 'PUNTUAL' || a.estado_ingreso === 'TARDANZA')
+    const conSalidaN = presencias.filter(a => a.hora_salida).length
+    const marcaron = puntual + tarde
+    return {
+      total: Math.max(perfilesActivos.length, porDni.size), marcaron, puntual, tarde, otros, faltas,
+      sinMarcar: sinMarcarRows.length, conSalida: conSalidaN, abiertos: presencias.length - conSalidaN,
+      medianaTarde: horasTarde.length ? horasTarde[Math.floor(horasTarde.length / 2)] : null,
+      porOrigen: presencias.reduce((acc, a) => { const k = origenDe(a.notas); acc[k] = (acc[k] ?? 0) + 1; return acc }, {} as Partial<Record<OrigenKey, number>>),
+      manuales: presencias.filter(a => esManual(a.notas)).length,
+    }
+  }, [asistencias, perfilesActivos, sinMarcarRows])
 
   // Conteo por empresa para las pastillas de pestañas
   const empresaCounts = useMemo(() => {
@@ -1023,7 +1260,7 @@ export default function AdminDashboard() {
     const campo: any[] = []
     const oficina: any[] = []
     const sinUbicacion: any[] = []
-    const NO_PRESENCIALES = new Set(['INASISTENCIA', 'VACACIONES', 'FERIADO', 'DESCANSO MEDICO'])
+    const NO_PRESENCIALES = new Set(['INASISTENCIA', 'VACACIONES', 'FERIADO', 'DESCANSO MEDICO', 'SIN MARCAR'])
 
     filtradas.forEach(a => {
       if (NO_PRESENCIALES.has(String(a.estado_ingreso))) return
@@ -1035,7 +1272,30 @@ export default function AdminDashboard() {
     return { campo, oficina, sinUbicacion }
   }, [filtradas])
 
-  const conGPS = mapData.campo
+  // Marcadores en campo visibles (filtros de tipo) y agrupados si caen casi en el mismo punto (~10 m).
+  const gruposCampo = useMemo(() => {
+    const grupos = new Map<string, any[]>()
+    for (const m of mapData.campo) {
+      if (tiposOcultos.includes(origenDe(m.notas))) continue
+      const k = `${m.lat.toFixed(4)},${m.lng.toFixed(4)}`
+      grupos.set(k, [...(grupos.get(k) ?? []), m])
+    }
+    return Array.from(grupos.values())
+  }, [mapData, tiposOcultos])
+  const seleccionado = useMemo(() => mapData.campo.find(m => m.id === seleccionMapa) ?? null, [mapData, seleccionMapa])
+  const enfocarEnMapa = (m: any) => {
+    setSeleccionMapa(m.id)
+    try {
+      const map = mapRef.current?.getMap()
+      // El pin baja hacia el borde inferior para que la tarjeta (≈320 px con el pin) quepa encima.
+      const alto = map?.getContainer().clientHeight ?? 640
+      map?.flyTo({ center: [m.lng, m.lat], zoom: 16, duration: 900, offset: [0, Math.max(0, alto / 2 - 70)] })
+    } catch {}
+  }
+  const enfocarOficina = () => {
+    setSeleccionMapa(null); setVerOficinaMapa(true)
+    try { mapRef.current?.getMap()?.flyTo({ center: [OFICINA_LON, OFICINA_LAT], zoom: 16.5, duration: 900 }) } catch {}
+  }
 
   const centroMapa = useMemo(() => {
     const pts = [...mapData.campo.map(m => ({ lng: m.lng, lat: m.lat }))]
@@ -1047,17 +1307,17 @@ export default function AdminDashboard() {
     }
   }, [mapData])
 
-  useEffect(() => {
-    if (vistaActual !== 'mapa' || !mapRef.current) return
-    const map = mapRef.current.getMap()
-    if (!map?.isStyleLoaded()) return
+  // Encuadra a todos (campo + oficina). Se llama al cargar el mapa y cuando cambian los datos.
+  const encuadrarMapa = () => {
+    const map = mapRef.current?.getMap()
+    if (vistaActual !== 'mapa' || !map) return // la cámara se puede mover aunque el estilo 3D siga cargando
 
     const pts = mapData.campo.map(m => ({ lng: m.lng, lat: m.lat }))
     if (mapData.oficina.length) pts.push({ lng: OFICINA_LON, lat: OFICINA_LAT })
     if (!pts.length) return
 
     if (pts.length === 1) {
-      map.flyTo({ center: [pts[0].lng, pts[0].lat], zoom: 16.5, pitch: 55, bearing: -18, duration: 1300 })
+      map.flyTo({ center: [pts[0].lng, pts[0].lat], zoom: 16.5, pitch: 45, bearing: -15, duration: 1300 })
       return
     }
     let [minLng, maxLng, minLat, maxLat] = [pts[0].lng, pts[0].lng, pts[0].lat, pts[0].lat]
@@ -1067,9 +1327,10 @@ export default function AdminDashboard() {
     })
     map.fitBounds([[minLng, minLat], [maxLng, maxLat]], {
       padding: { top: 90, bottom: 70, left: 70, right: 70 },
-      maxZoom: 16.5, duration: 1300, pitch: 50, bearing: -15,
+      maxZoom: 16.5, duration: 1300, pitch: 45, bearing: -15,
     })
-  }, [vistaActual, mapData])
+  }
+  useEffect(encuadrarMapa, [vistaActual, mapData])
 
   // FIX MÓVIL: mapbox-gl no repinta cuando el contenedor cambia de tamaño después del mount.
   // Forzamos resize al entrar a 'mapa', al rotar la pantalla y cuando el contenedor cambia.
@@ -1099,7 +1360,6 @@ export default function AdminDashboard() {
 
   // ── Stats — multi-turno ───────────────────────────────────────────────────
 
-  const trabajadoresUnicos = useMemo(() => new Set(asistencias.map(a => a.dni)).size, [asistencias])
   const puntuales  = asistencias.filter(a => a.estado_ingreso === 'PUNTUAL').length
   const tardanzas  = asistencias.filter(a => a.estado_ingreso === 'TARDANZA').length
   const conSalida  = asistencias.filter(a => a.hora_salida).length
@@ -1430,29 +1690,47 @@ export default function AdminDashboard() {
     <div className={`min-h-screen flex flex-col ${modoEdicion ? 'bg-blue-50/30 dark:bg-slate-900' : 'bg-slate-50 dark:bg-slate-950'} transition-colors duration-300`}>
       <Toaster position="top-center" richColors expand />
 
-      {/* Header */}
-      <header className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border-b border-slate-200 dark:border-slate-800 sticky top-0 z-50">
-        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-16 sm:h-20 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <motion.div animate={modoEdicion ? { rotate: [0, -5, 5, 0] } : {}} transition={{ duration: 0.4 }}
-              className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center overflow-hidden bg-white shadow-md ring-1 ${modoEdicion ? 'ring-blue-200' : 'ring-slate-200 dark:ring-slate-700'}`}>
-              <img src="/ruag-logo.png" alt="RUAG" className="h-full w-full object-cover" />
-            </motion.div>
-            <div>
-              <h1 className="text-sm sm:text-base font-black tracking-tight text-slate-800 dark:text-white">{modoEdicion ? '⚡ MODO ADMIN' : 'RUAG Control'}</h1>
-              <p className="text-[10px] text-slate-400 font-medium hidden sm:block">Sistema de Asistencias</p>
-            </div>
+      {/* Cabecera: título, fecha, rango, tema y reloj (el logo ya está en la barra izquierda) */}
+      <header className="sticky top-0 z-50 bg-slate-50/85 dark:bg-slate-950/85 backdrop-blur-xl border-b border-slate-200/70 dark:border-slate-800/70">
+        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-7 py-3 sm:py-4 flex flex-wrap items-center gap-x-4 gap-y-3">
+          <div className="min-w-0 mr-1 pl-12 lg:pl-0">
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
+              Asistencia
+              {modoEdicion && <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-600 text-white">Modo edición</span>}
+            </h1>
+            <p className="text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 first-letter:uppercase">{format(fechaActual, "EEEE d 'de' MMMM", { locale: es })} · Perú</p>
           </div>
-          <div className="flex items-center gap-2 sm:gap-4">
-            <div className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-black ${meta.chip}`}>
-              <MetaIcon size={13} /><span className="hidden md:inline uppercase tracking-wider">{meta.title}</span>
+          <div className="order-last sm:order-none w-full sm:w-auto flex items-center gap-1.5">
+            <button aria-label="Día anterior" onClick={() => setFechaActual(p => subDays(p, 1))} className={ICON_BTN}><ChevronLeft size={18} /></button>
+            <button onClick={() => setShowFechaPicker(true)} className={`${BTN} flex-1 sm:flex-none justify-center`}>
+              <CalendarDays size={16} className="text-blue-600 dark:text-blue-400" />
+              <span className="first-letter:uppercase">{esHoy ? 'Hoy' : format(fechaActual, 'EEE d MMM', { locale: es }).replace('.', '')}</span>
+              <span className="hidden sm:inline font-medium text-slate-500 dark:text-slate-400">· {esHoy ? format(fechaActual, "d 'de' MMMM", { locale: es }) : format(fechaActual, 'yyyy')}</span>
+              <ChevronDown size={14} className="text-slate-400" />
+            </button>
+            <button aria-label="Día siguiente" onClick={() => setFechaActual(p => addDays(p, 1))} disabled={esHoy} className={ICON_BTN}><ChevronRight size={18} /></button>
+            {!esHoy && <button onClick={() => setFechaActual(new Date())} className={`${BTN} text-blue-600 dark:text-blue-400`}>Volver a hoy</button>}
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            <button onClick={openPreviewModal} className={BTN} aria-label="Ver rango de fechas"><CalendarRange size={16} /><span className="hidden md:inline">Ver rango</span></button>
+            <button onClick={toggleTheme} aria-label={isDark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'} className={ICON_BTN}>{isDark ? <Sun size={18} /> : <Moon size={18} />}</button>
+            <div className="hidden sm:flex items-center gap-2.5 pl-3 ml-1 border-l border-slate-200 dark:border-slate-800">
+              <MetaIcon size={20} className={meta.tone} />
+              <LiveClock sub={`${meta.title} · hora Lima`} />
             </div>
-            <ThemeSwitch isDark={isDark} onToggle={toggleTheme} />
-            <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block" />
-            <LiveClock />
           </div>
         </div>
       </header>
+
+      {showFechaPicker && (
+        <CalendarPicker
+          value={format(fechaActual, 'yyyy-MM-dd')}
+          onClose={() => setShowFechaPicker(false)}
+          onSelect={(v) => { const [y, m, d] = v.split('-').map(Number); setFechaActual(new Date(y, m - 1, d)) }}
+          accent="#2563EB"
+          accent2="#06B6D4"
+        />
+      )}
 
       {/* Banner de cumpleaños del día */}
       <AnimatePresence>
@@ -1494,575 +1772,167 @@ export default function AdminDashboard() {
         )}
       </AnimatePresence>
 
-      <main className="flex-1 max-w-[1600px] mx-auto w-full px-4 sm:px-6 py-6 sm:py-8 flex flex-col xl:flex-row gap-6">
+      <main className="max-w-[1600px] mx-auto w-full px-4 sm:px-6 lg:px-7 py-5 flex flex-col gap-4">
+        <KpiBand r={resumen} esHoy={esHoy} onSinMarcar={() => { setVistaActual('lista'); setFiltroEstado('SIN MARCAR') }} />
 
-        {/* Date and filters */}
-        <aside className="w-full xl:w-72 shrink-0 flex flex-col gap-4">
-
-          {false && (
-          <div className="bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between gap-2">
-            {sidebarOpen && (
-              <div className="min-w-0">
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.18em]">Panel</p>
-                <p className="text-sm font-black text-slate-800 dark:text-white truncate">Acciones rápidas</p>
-              </div>
-            )}
-            <button
-              onClick={() => setSidebarOpen((prev) => !prev)}
-              className={`h-11 w-11 rounded-xl bg-slate-950 text-white dark:bg-white dark:text-slate-950 flex items-center justify-center shadow-sm transition-all active:scale-95 ${!sidebarOpen ? 'mx-auto' : ''}`}
-              title={sidebarOpen ? 'Cerrar panel' : 'Abrir panel'}
-            >
-              {sidebarOpen ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
-            </button>
-          </div>
-          )}
-
-          {/* Date */}
-          <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.15em] mb-3 flex items-center gap-1.5"><CalendarDays size={11} /> Fecha</p>
-            <div className="flex items-center bg-slate-50 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800">
-              <button onClick={() => setFechaActual(p => subDays(p, 1))} className="p-2 hover:bg-white dark:hover:bg-slate-800 rounded-lg transition-all text-slate-400 hover:text-slate-700 dark:hover:text-white">
-                <ChevronLeft size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowFechaPicker(true)}
-                className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 transition-all"
-              >
-                <CalendarDays size={13} className="text-blue-500" />
-                <span className="font-black text-sm text-slate-700 dark:text-slate-200 capitalize">
-                  {isToday(fechaActual) ? '· Hoy ·' : format(fechaActual, "d MMM yy", { locale: es })}
-                </span>
-              </button>
-              <button onClick={() => setFechaActual(p => addDays(p, 1))} disabled={isToday(fechaActual)}
-                className="p-2 hover:bg-white dark:hover:bg-slate-800 rounded-lg transition-all text-slate-400 hover:text-slate-700 dark:hover:text-white disabled:opacity-20">
-                <ChevronRight size={15} />
-              </button>
-            </div>
-            {!isToday(fechaActual) && (
-              <button onClick={() => setFechaActual(new Date())}
-                className="mt-2 w-full text-[10px] font-black text-blue-600 hover:text-blue-700 uppercase tracking-wider">
-                Volver a hoy
-              </button>
-            )}
-          </div>
-
-          {showFechaPicker && (
-            <CalendarPicker
-              value={format(fechaActual, 'yyyy-MM-dd')}
-              onClose={() => setShowFechaPicker(false)}
-              onSelect={(v) => { const [y, m, d] = v.split('-').map(Number); setFechaActual(new Date(y, m - 1, d)) }}
-              accent="#2563EB"
-              accent2="#06B6D4"
-            />
-          )}
-
-          {/* Filters */}
-          <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.15em] mb-3 flex items-center gap-1.5"><SlidersHorizontal size={11} /> Filtros</p>
-            <div className="space-y-2">
-              <div className="relative">
-                <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input type="text" placeholder="Buscar..." value={busqueda} onChange={e => setBusqueda(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-slate-950 pl-8 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 outline-none focus:border-blue-500 text-xs font-medium transition-all" />
-              </div>
-              {[
-                { value: filtroArea,   onChange: setFiltroArea,   opts: areas.map(a => ({ v: a, l: a === 'TODAS' ? 'Todas las Áreas' : a })) },
-                { value: filtroEstado, onChange: setFiltroEstado, opts: [{ v:'TODOS', l:'Todos' }, { v:'PUNTUAL', l:'Puntuales' }, { v:'TARDANZA', l:'Tardanzas' }, { v:'DESCANSO MEDICO', l:'Descansos medicos' }, { v:'INASISTENCIA', l:'Inasistencias' }] },
-              ].map((f, i) => (
-                <div key={i} className="relative">
-                  <select value={f.value} onChange={e => f.onChange(e.target.value)}
-                    className="w-full bg-slate-50 dark:bg-slate-950 pl-3 pr-7 py-2 rounded-xl border border-slate-200 dark:border-slate-800 outline-none focus:border-blue-500 text-xs font-medium cursor-pointer appearance-none transition-all">
-                    {f.opts.map(o => <option key={o.v} value={o.v}>{o.l}</option>)}
-                  </select>
-                  <ChevronRight size={11} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none rotate-90" />
-                </div>
-              ))}
-              <button onClick={openPreviewModal}
-                className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-[11px] font-black text-blue-700 transition-all hover:bg-blue-100 active:scale-[0.99] dark:border-blue-500/25 dark:bg-blue-500/10 dark:text-blue-300 dark:hover:bg-blue-500/20">
-                <CalendarDays size={13} /> VISTA PREVIA POR RANGO
-              </button>
-            </div>
-          </div>
-
-          {/* Próximos cumpleaños */}
-          {(cumpleHoy.length > 0 || cumpleProximos.length > 0) && (
-            <motion.div
-              className="relative overflow-hidden rounded-3xl border shadow-lg shadow-pink-500/5"
-              style={{ background: 'linear-gradient(155deg, #FFFFFF, #FFF1F9 35%, #FAF5FF 70%, #EEF4FF)', borderColor: '#EC489933' }}
-              initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, ease: [0.34, 1.2, 0.64, 1] }}
-            >
-              {/* Glow orbs */}
-              <motion.div
-                className="pointer-events-none absolute -top-12 -right-10 h-36 w-36 rounded-full blur-3xl"
-                style={{ background: 'radial-gradient(circle, rgba(236,72,153,0.38), transparent 70%)' }}
-                animate={{ scale: [1, 1.18, 1], opacity: [0.5, 0.9, 0.5] }}
-                transition={{ duration: 3.6, repeat: Infinity, ease: 'easeInOut' }}
-              />
-              <motion.div
-                className="pointer-events-none absolute -bottom-16 -left-10 h-36 w-36 rounded-full blur-3xl"
-                style={{ background: 'radial-gradient(circle, rgba(124,58,237,0.30), transparent 70%)' }}
-                animate={{ scale: [1.1, 1, 1.1], opacity: [0.45, 0.75, 0.45] }}
-                transition={{ duration: 4.2, repeat: Infinity, ease: 'easeInOut' }}
-              />
-              {cumpleHoy.length > 0 && (
-                <div className="pointer-events-none absolute inset-0 opacity-50">
-                  <LottiePlayer src="/lottie/confetti.json" style={{ width: '100%', height: '100%' }} />
-                </div>
-              )}
-
-              {/* Header sticky */}
-              <div className="relative z-10 flex items-center justify-between gap-2 px-4 pt-4 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <motion.div
-                    className="w-10 h-10 rounded-2xl overflow-hidden bg-white border flex items-center justify-center"
-                    style={{ borderColor: '#EC489955', boxShadow: '0 8px 22px rgba(236,72,153,0.22)' }}
-                    animate={{ y: [0, -3, 0], rotate: [0, -4, 4, 0] }}
-                    transition={{ duration: 2.6, repeat: Infinity, ease: 'easeInOut' }}
-                  >
-                    <LottiePlayer src="/lottie/birthday-cake.json" style={{ width: 34, height: 34 }} />
-                  </motion.div>
-                  <div>
-                    <p className="text-[10px] font-black text-pink-500 uppercase tracking-[0.18em] leading-none">Cumpleaños</p>
-                    <p className="text-[10px] font-bold text-slate-400 mt-1">
-                      {cumpleHoy.length > 0
-                        ? `🎉 Hoy cumple${cumpleHoy.length > 1 ? 'n' : ''} ${cumpleHoy.length}`
-                        : `${cumpleProximos.length} próximo${cumpleProximos.length === 1 ? '' : 's'}`}
-                    </p>
-                  </div>
-                </div>
-                {cumpleHoy.length > 0 ? (
-                  <motion.span
-                    className="px-2.5 py-1 rounded-full text-[9px] font-black text-white shadow-md shadow-pink-500/30"
-                    style={{ background: 'linear-gradient(135deg, #EC4899, #7C3AED)' }}
-                    animate={{ scale: [1, 1.1, 1] }} transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
-                  >🎉 HOY</motion.span>
-                ) : cumpleProximos[0] && cumpleProximos[0].daysUntil <= 3 && (
-                  <motion.span
-                    className="px-2 py-1 rounded-full text-[9px] font-black"
-                    style={{ background: 'rgba(245,158,11,0.15)', color: '#B45309' }}
-                    animate={{ opacity: [0.6, 1, 0.6] }} transition={{ duration: 1.4, repeat: Infinity }}
-                  >✨ ¡PRONTO!</motion.span>
-                )}
-              </div>
-
-              {/* Scroll list */}
-              <motion.div
-                className="relative z-10 px-3 pb-3 space-y-1.5 overflow-y-auto scrollbar-hide"
-                style={{ maxHeight: 360 }}
-                initial="hidden" animate="show"
-                variants={{ hidden: {}, show: { transition: { staggerChildren: 0.04 } } }}
-              >
-                {[...cumpleHoy, ...cumpleProximos].map((c) => {
-                  const proximity = c.isToday
-                    ? 'today'
-                    : c.daysUntil <= 3 ? 'imminent'
-                    : c.daysUntil <= 7 ? 'soon'
-                    : c.daysUntil <= 30 ? 'month'
-                    : 'later'
-                  const tone = {
-                    today:    { ring: '#EC4899', accent: '#DB2777', bg: 'linear-gradient(135deg, rgba(255,255,255,0.95), rgba(253,242,248,0.85))', bord: '#EC489966' },
-                    imminent: { ring: '#F97316', accent: '#C2410C', bg: 'linear-gradient(135deg, rgba(255,255,255,0.85), rgba(255,247,237,0.75))', bord: '#F9731655' },
-                    soon:     { ring: '#F59E0B', accent: '#B45309', bg: 'rgba(255,255,255,0.75)', bord: 'rgba(245,158,11,0.35)' },
-                    month:    { ring: '#6366F1', accent: '#4338CA', bg: 'rgba(255,255,255,0.65)', bord: 'rgba(99,102,241,0.20)' },
-                    later:    { ring: '#94A3B8', accent: '#64748B', bg: 'rgba(255,255,255,0.55)', bord: 'rgba(148,163,184,0.25)' },
-                  }[proximity]
+        <div className="flex gap-4 items-start">
+          <div className={`${CARD} flex-1 min-w-0 overflow-hidden`}>
+            {/* Pestañas por estado + Lista / Mapa */}
+            <div className="flex items-end gap-3 px-3 sm:px-4 border-b border-slate-200 dark:border-slate-800">
+              <div role="tablist" aria-label="Filtrar por estado" className="flex-1 min-w-0 flex gap-5 overflow-x-auto scrollbar-hide">
+                {tabsEstado.map(t => {
+                  const on = filtroEstado === t.id
                   return (
-                    <motion.div
-                      key={c.dni}
-                      className="relative flex items-center gap-2.5 rounded-2xl p-2 border overflow-hidden"
-                      style={{ background: tone.bg, borderColor: tone.bord, boxShadow: proximity === 'today' || proximity === 'imminent' ? `0 4px 14px ${tone.ring}25` : 'none' }}
-                      variants={{ hidden: { opacity: 0, x: -10 }, show: { opacity: 1, x: 0 } }}
-                      whileHover={{ x: 3, scale: 1.015 }}
-                    >
-                      {/* Avatar con anillo cónico animado según proximidad */}
-                      <div className="relative shrink-0 w-11 h-11">
-                        {(proximity === 'today' || proximity === 'imminent' || proximity === 'soon') && (
-                          <motion.div
-                            className="absolute -inset-1 rounded-full"
-                            style={{ background: `conic-gradient(from 0deg, ${tone.ring}, ${tone.ring}33, ${tone.ring})` }}
-                            animate={{ rotate: 360 }}
-                            transition={{ duration: proximity === 'today' ? 4 : proximity === 'imminent' ? 6 : 9, repeat: Infinity, ease: 'linear' }}
-                          />
-                        )}
-                        <div className="relative w-11 h-11 rounded-full overflow-hidden flex items-center justify-center text-[11px] font-black ring-2 ring-white"
-                          style={{ background: `${tone.ring}1a`, color: tone.accent }}>
-                          {c.foto ? <img src={c.foto} alt="" className="w-full h-full object-cover" /> : c.nombre.split(' ').slice(0, 2).map(w => w[0]).join('')}
-                        </div>
-                        {proximity === 'today' && (
-                          <motion.span
-                            className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full border-2 border-white"
-                            style={{ background: '#EC4899' }}
-                            animate={{ scale: [1, 1.4, 1] }} transition={{ duration: 1.2, repeat: Infinity }}
-                          />
-                        )}
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-black text-slate-800 dark:text-slate-100 truncate leading-tight">{c.nombre}</p>
-                        <p className="text-[10px] font-bold mt-0.5 flex items-center gap-1" style={{ color: tone.accent }}>
-                          <Cake size={9} /> {c.label}{c.turningAge ? ` · ${c.turningAge}` : ''}
-                        </p>
-                        {/* Barra de proximidad: llena = menos días */}
-                        {!c.isToday && c.daysUntil <= 30 && (
-                          <div className="mt-1 h-[3px] w-full rounded-full overflow-hidden" style={{ background: `${tone.ring}1f` }}>
-                            <motion.div
-                              className="h-full rounded-full"
-                              style={{ background: tone.ring }}
-                              initial={{ width: 0 }}
-                              animate={{ width: `${Math.max(6, 100 - (c.daysUntil / 30) * 100)}%` }}
-                              transition={{ duration: 0.6, ease: 'easeOut' }}
-                            />
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Counter */}
-                      {proximity === 'today' ? (
-                        <motion.span
-                          className="px-2 py-1 rounded-lg text-[9px] font-black text-white shrink-0 shadow-sm"
-                          style={{ background: 'linear-gradient(135deg, #EC4899, #7C3AED)' }}
-                          animate={{ scale: [1, 1.06, 1] }} transition={{ duration: 1.4, repeat: Infinity }}
-                        >HOY</motion.span>
-                      ) : (
-                        <div className="text-right shrink-0">
-                          <motion.p
-                            className="text-base font-black leading-none tabular-nums"
-                            style={{ color: tone.accent, fontFamily: 'Sora, sans-serif' }}
-                            animate={proximity === 'imminent' ? { scale: [1, 1.12, 1] } : {}}
-                            transition={{ duration: 1.4, repeat: Infinity }}
-                          >{c.daysUntil}</motion.p>
-                          <p className="text-[8px] font-black uppercase tracking-wider" style={{ color: tone.accent, opacity: 0.7 }}>{c.daysUntil === 1 ? 'día' : 'días'}</p>
-                        </div>
-                      )}
-                    </motion.div>
+                    <button key={t.id} role="tab" aria-selected={on} onClick={() => setFiltroEstado(t.id)}
+                      className={`shrink-0 h-12 flex items-center gap-2 border-b-2 text-sm transition-colors ${on ? 'border-blue-600 text-slate-900 dark:text-white font-bold' : 'border-transparent text-slate-500 dark:text-slate-400 font-semibold hover:text-slate-800 dark:hover:text-slate-200'}`}>
+                      {t.label}
+                      <span className={`text-xs font-bold px-1.5 py-px rounded-full tabular-nums ${on ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300' : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'}`}>{t.n}</span>
+                    </button>
                   )
                 })}
-              </motion.div>
-            </motion.div>
-          )}
-
-          {false && (
-          <div className="bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col gap-2">
-            <button onClick={() => setShowExportar(true)} title="Exportar Excel"
-              className={`relative w-full flex items-center ${actionAlign} gap-2 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 border border-emerald-200 dark:border-emerald-500/20 text-[11px] font-black transition-all active:scale-95 tracking-wider`}>
-              <FileSpreadsheet size={16} className="shrink-0" /> <span className={actionLabel}>EXCEL</span>
-            </button>
-            <Link
-              href="/vacaciones"
-              title={vacacionesPendientesPreview.length ? `Pendientes: ${vacacionesPendientesPreview.join(', ')}` : 'Sin solicitudes pendientes'}
-              className={`relative w-full flex items-center ${sidebarOpen ? 'justify-between px-3' : 'justify-center px-0'} gap-3 h-11 rounded-xl border text-[11px] font-black transition-all active:scale-95 tracking-wider ${
-                vacacionesPendientes > 0
-                  ? 'bg-orange-50 dark:bg-orange-500/10 text-orange-700 dark:text-orange-300 hover:bg-orange-100 dark:hover:bg-orange-500/20 border-orange-200 dark:border-orange-500/30 shadow-[0_0_0_1px_rgba(249,115,22,0.18)]'
-                  : 'bg-sky-50 dark:bg-sky-500/10 text-sky-700 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-500/20 border-sky-200 dark:border-sky-500/20'
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <CalendarDays size={16} className="shrink-0" />
-                <span className={actionLabel}>{vacacionesPendientes > 0 ? 'VACACIONES ALERTA' : 'VACACIONES'}</span>
-              </span>
-              {vacacionesPendientes > 0 ? (
-                <span className={`${sidebarOpen ? 'flex' : 'absolute -right-1 -top-1 flex'} items-center gap-2`}>
-                  <span className="relative flex h-2.5 w-2.5">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-orange-500 opacity-75" />
-                    <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-orange-500" />
-                  </span>
-                  <span className={`rounded-full bg-white/80 dark:bg-slate-950/60 ${sidebarOpen ? 'px-2 py-0.5' : 'min-w-5 h-5 flex items-center justify-center'} text-[10px] font-black tabular-nums`}>
-                    {vacacionesPendientes}
-                  </span>
-                </span>
-              ) : (
-                sidebarOpen && <span className="text-[10px] font-bold opacity-70">OK</span>
-              )}
-            </Link>
-            <Link
-              href={`/metricas?from=${format(subDays(fechaActual, 29), 'yyyy-MM-dd')}&to=${format(fechaActual, 'yyyy-MM-dd')}`}
-              title="Analítica"
-              className={`relative w-full flex items-center ${actionAlign} gap-2 h-11 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 border border-indigo-200 dark:border-indigo-500/20 text-[11px] font-black transition-all active:scale-95 tracking-wider`}>
-              <BarChart3 size={16} className="shrink-0" /> <span className={actionLabel}>ANALÍTICA</span>
-            </Link>
-            <Link
-              href={`/ranking?date=${format(fechaActual, 'yyyy-MM-dd')}&from=admin`}
-              title="Ranking"
-              className={`relative w-full flex items-center ${actionAlign} gap-2 h-11 rounded-xl bg-fuchsia-50 dark:bg-fuchsia-500/10 text-fuchsia-700 dark:text-fuchsia-300 hover:bg-fuchsia-100 dark:hover:bg-fuchsia-500/20 border border-fuchsia-200 dark:border-fuchsia-500/25 shadow-[0_8px_22px_rgba(217,70,239,0.08)] text-[11px] font-black transition-all active:scale-95 tracking-wider`}>
-              <Trophy size={16} className="shrink-0" /> <span className={actionLabel}>RANKING</span>
-            </Link>
-            <button onClick={cargarMetricas} hidden
-              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 border border-indigo-200 dark:border-indigo-500/20 text-[11px] font-black transition-all active:scale-95 tracking-wider">
-              {metricasLoading ? <Loader2 size={13} className="animate-spin" /> : <BarChart3 size={13} />} MÉTRICAS
-            </button>
-            <button onClick={() => { setFeriadoFecha(format(addDays(fechaActual, 1), 'yyyy-MM-dd')); setShowFeriado(true) }} title="Modo feriado"
-              className={`relative w-full flex items-center ${actionAlign} gap-2 h-11 rounded-xl bg-teal-50 dark:bg-teal-500/10 text-teal-700 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-500/20 border border-teal-200 dark:border-teal-500/25 shadow-[0_8px_22px_rgba(20,184,166,0.08)] text-[11px] font-black transition-all active:scale-95 tracking-wider`}>
-              <CalendarDays size={16} className="shrink-0" /> <span className={actionLabel}>MODO FERIADO</span>
-            </button>
-            <Link href="/descansos-medicos" title={descansosPendientesPreview.length ? `Pendientes: ${descansosPendientesPreview.join(', ')}` : 'Sin solicitudes pendientes'}
-              className={`relative w-full flex items-center ${sidebarOpen ? 'justify-between px-3' : 'justify-center px-0'} gap-3 h-11 rounded-xl border text-[11px] font-black transition-all active:scale-95 tracking-wider ${
-                descansosPendientes > 0
-                  ? 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-500/20 border-rose-300 dark:border-rose-500/35 shadow-[0_0_0_1px_rgba(244,63,94,0.2)]'
-                  : 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-500/20 border-rose-200 dark:border-rose-500/25 shadow-[0_8px_22px_rgba(244,63,94,0.08)]'
-              }`}>
-              <span className="flex items-center gap-2">
-                <Stethoscope size={16} className="shrink-0" />
-                <span className={actionLabel}>{descansosPendientes > 0 ? 'DESCANSO ALERTA' : 'DESCANSO MEDICO'}</span>
-              </span>
-              {descansosPendientes > 0 ? (
-                <span className={`${sidebarOpen ? 'flex' : 'absolute -right-1 -top-1 flex'} items-center gap-2`}>
-                  <span className="relative flex h-2.5 w-2.5">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-500 opacity-75" />
-                    <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500" />
-                  </span>
-                  <span className={`rounded-full bg-white/80 dark:bg-slate-950/60 ${sidebarOpen ? 'px-2 py-0.5' : 'min-w-5 h-5 flex items-center justify-center'} text-[10px] font-black tabular-nums`}>{descansosPendientes}</span>
-                </span>
-              ) : (sidebarOpen && <span className="text-[10px] font-bold opacity-70">OK</span>)}
-            </Link>
-            <AnimatePresence>
-              {modoEdicion && (
-                <motion.button initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
-                  onClick={() => setShowManual(true)} title="Registro manual"
-                  className={`w-full flex items-center ${actionAlign} gap-2 h-11 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-black transition-all shadow-md shadow-blue-600/20 active:scale-95 tracking-wider`}>
-                  <UserPlus size={16} className="shrink-0" /> <span className={actionLabel}>MANUAL</span>
-                </motion.button>
-              )}
-            </AnimatePresence>
-          </div>
-          )}
-
-        </aside>
-
-        {/* Content */}
-        <div className="flex-1 flex flex-col min-w-0 gap-4">
-
-          {/* Stats */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-            <StatCard title="Trabajadores" value={trabajadoresUnicos} icon={<Users size={16} />}      color="bg-blue-500"   sub={`${asistencias.length} registros`} />
-            <StatCard title="Puntuales"    value={puntuales}          icon={<CheckCircle2 size={16} />} color="bg-emerald-500" />
-            <StatCard title="Tardanzas"    value={tardanzas}          icon={<AlertCircle size={16} />}  color="bg-red-500" />
-            <StatCard title="Con Salida"   value={conSalida}          icon={<LogOut size={16} />}       color="bg-slate-500" />
-            <StatCard title="Reingresos"   value={reingresos}         icon={<RefreshCw size={16} />}    color="bg-indigo-500" sub="multi-turno" />
-            {totalDescansosMedicos > 0 && <StatCard title="Descanso Medico" value={totalDescansosMedicos} icon={<Stethoscope size={16} />} color="bg-fuchsia-500" sub="justificados" />}
-            {totalOffline > 0 && <StatCard title="Offline" value={totalOffline} icon={<span className="text-xs">📵</span>} color="bg-violet-500" sub="sincronizados" />}
-            {totalInasistencias > 0 && <StatCard title="Inasistencias" value={totalInasistencias} icon={<span className="text-xs">✗</span>} color="bg-orange-500" sub="sin marcar" />}
-          </div>
-
-          {/* Table / Map */}
-          <div className="flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm flex flex-col overflow-hidden min-h-[520px]">
-
-            <div className="border-b border-slate-100 dark:border-slate-800 p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-slate-50/50 dark:bg-slate-950/30">
-              <div className="flex items-center gap-2">
-                <Activity size={13} className="text-slate-400" />
-                <h3 className="font-black text-[11px] text-slate-500 dark:text-slate-400 uppercase tracking-[0.15em]">Registros</h3>
-                <span className="text-[11px] font-black text-white bg-slate-400 dark:bg-slate-700 px-2 py-0.5 rounded-md tabular-nums">{filtradas.length}</span>
               </div>
-              <div className="flex bg-slate-200/60 dark:bg-slate-800 p-1 rounded-xl w-full sm:w-auto gap-1">
-                {[{ id: 'lista', label: 'Lista', icon: <AlignLeft size={12} /> }, { id: 'mapa', label: 'Mapa 3D', icon: <MapIcon size={12} /> }].map(v => (
-                  <button key={v.id} onClick={() => setVistaActual(v.id as any)}
-                    className={`flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-4 py-1.5 text-[11px] font-black rounded-lg transition-all tracking-wide ${vistaActual === v.id ? 'bg-white dark:bg-slate-700 text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}>
-                    {v.icon} {v.label}
+              <div className="shrink-0 mb-1.5 flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl">
+                {([['lista', 'Lista', AlignLeft], ['mapa', 'Mapa', MapIcon]] as const).map(([id, label, Icon]) => (
+                  <button key={id} aria-pressed={vistaActual === id} aria-label={label} onClick={() => setVistaActual(id)}
+                    className={`h-9 px-3 rounded-[10px] flex items-center gap-1.5 text-sm font-semibold transition-colors ${vistaActual === id ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}>
+                    <Icon size={15} /><span className="hidden sm:inline">{label}</span>
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* ── Pestañas por empresa ─────────────────────────────────────── */}
-            <div className="border-b border-slate-100 dark:border-slate-800 px-3 py-2.5 bg-white dark:bg-slate-900">
-              <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide">
-                {EMPRESA_TABS.map(tab => {
-                  const active = filtroEmpresa === tab.id
-                  const count = empresaCounts[tab.id] ?? 0
-                  return (
-                    <button
-                      key={tab.id}
-                      onClick={() => setFiltroEmpresa(tab.id)}
-                      className="relative shrink-0 flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11px] font-black uppercase tracking-[0.08em] transition-all"
-                      style={{
-                        background: active
-                          ? `linear-gradient(90deg, ${tab.colors[0]}, ${tab.colors[1]})`
-                          : 'transparent',
-                        color: active ? '#fff' : 'var(--tab-fg, #64748b)',
-                        border: `1.5px solid ${active ? 'transparent' : tab.border}`,
-                        boxShadow: active ? `0 6px 16px ${tab.colors[0]}44` : 'none',
-                      }}
-                    >
-                      <span
-                        className="inline-block h-2 w-2 rounded-full"
-                        style={{ background: active ? '#fff' : tab.colors[0] }}
-                      />
-                      {tab.label}
-                      <span
-                        className="ml-0.5 rounded-full px-1.5 py-[1px] text-[10px] tabular-nums"
-                        style={{
-                          background: active ? 'rgba(255,255,255,0.25)' : `${tab.colors[0]}1A`,
-                          color: active ? '#fff' : tab.colors[0],
-                        }}
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  )
-                })}
+            {/* Buscador y filtros */}
+            <div className="flex flex-wrap items-center gap-2 px-3 sm:px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="relative flex-1 min-w-[200px] sm:max-w-sm">
+                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <input type="search" value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder="Buscar nombre o DNI…" aria-label="Buscar en la lista"
+                  className="w-full h-10 pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/50 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20" />
               </div>
+              <FiltroSelect label="Área" value={filtroArea} onChange={setFiltroArea} options={areas.map(a => ({ v: a, l: a === 'TODAS' ? 'Todas' : a }))} />
+              <FiltroSelect label="Empresa" value={filtroEmpresa} onChange={setFiltroEmpresa}
+                options={EMPRESA_TABS.map(t => ({ v: t.id, l: `${t.id === 'TODAS' ? 'Todas' : t.label} (${empresaCounts[t.id] ?? 0})` }))} />
+              <button onClick={() => setShowExportar(true)} aria-label="Exportar a Excel" className={`${BTN} sm:ml-auto order-2 sm:order-none`}><FileSpreadsheet size={16} className="text-emerald-600 dark:text-emerald-400" /><span className="hidden sm:inline">Exportar</span></button>
             </div>
 
-            <div className="flex-1 overflow-hidden relative">
+            <div className="relative">
               {loading ? (
-                <div className="h-full flex items-center justify-center py-16"><CustomLoader text="Buscando..." /></div>
-              ) : asistencias.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-slate-300 dark:text-slate-700 py-20 gap-3">
-                  <CalendarDays size={40} /><p className="font-black text-sm text-slate-400">Sin registros</p>
-                </div>
+                <div className="flex items-center justify-center py-20"><CustomLoader text="Buscando..." /></div>
+              ) : asistencias.length === 0 && filtroEstado !== 'SIN MARCAR' ? (
+                <EstadoVacio icon={<Inbox size={26} />} titulo={esHoy ? 'Aún nadie marcó hoy' : 'Nadie marcó este día'}
+                  texto="Si alguien trabajó y no pudo marcar, regístralo a mano."
+                  accion={<button onClick={() => setShowManual(true)} className={BTN}><UserPlus size={16} className="text-blue-600" /> Asistencia manual</button>} />
               ) : filtradas.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-slate-300 dark:text-slate-700 py-20 gap-3">
-                  <Search size={36} /><p className="font-black text-sm text-slate-400">Sin coincidencias</p>
-                </div>
+                <EstadoVacio icon={<Search size={26} />} titulo={busqueda.trim() ? `Sin coincidencias para «${busqueda.trim()}»` : 'Nadie en este filtro'}
+                  texto="Prueba con otro nombre o DNI, o quita los filtros."
+                  accion={<button onClick={() => { setBusqueda(''); setFiltroArea('TODAS'); setFiltroEmpresa('TODAS'); setFiltroEstado('TODOS') }} className={BTN}>Quitar filtros</button>} />
               ) : vistaActual === 'lista' ? (
-                <div className="h-full overflow-y-auto p-3">
-                  <motion.div initial="hidden" animate="show"
-                    variants={{ hidden: {}, show: { transition: { staggerChildren: 0.03 } } }}
-                    className="flex flex-col gap-2 pb-4">
-                    <AnimatePresence>
-                      {filtradas.map((a, i) => (
-                        <FotocheckRow key={a.id} data={a} index={i} modoEdicion={modoEdicion}
-                          onActualizar={actualizarHora} onCambiarEstado={cambiarEstado}
-                          onAbrirNota={n => setNotaModal(n)} onBorrarNota={borrarNota}
-                          onBorrarRegistro={borrarRegistro} onActualizarNombre={actualizarNombre}
-                          onDarDeBaja={darDeBajaTrabajador} />
-                      ))}
-                    </AnimatePresence>
-                  </motion.div>
+                <div role="table" aria-label="Registros del día">
+                  <div role="row" className={`hidden ${filaGrid(modoEdicion)} px-4 py-2.5 bg-slate-50 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400`}>
+                    {['Trabajador', 'Empresa', 'Origen', 'Estado', 'Entrada', 'Salida', 'Jornada'].map(h => <span key={h} role="columnheader">{h}</span>)}
+                    <span role="columnheader" className="sr-only">Acciones</span>
+                  </div>
+                  {filtradas.map(a => (
+                    <FotocheckRow key={a.id} data={a} esHoy={esHoy} modoEdicion={modoEdicion}
+                      onActualizar={actualizarHora} onCambiarEstado={cambiarEstado}
+                      onAbrirNota={n => setNotaModal(n)} onBorrarNota={borrarNota}
+                      onBorrarRegistro={borrarRegistro} onActualizarNombre={actualizarNombre}
+                      onDarDeBaja={darDeBajaTrabajador} />
+                  ))}
+                  <p className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
+                    {filtradas.length} {filtradas.length === 1 ? 'registro' : 'registros'}{filtroEstado === 'SIN MARCAR' ? ' · por nombre' : ' · ordenado por estado y hora'}
+                  </p>
                 </div>
               ) : (
-                <div className="w-full h-full min-h-[400px] relative">
-                  {process.env.NEXT_PUBLIC_MAPBOX_TOKEN ? (
-                    <MapGL ref={mapRef}
-                      mapboxAccessToken={process.env.NEXT_PUBLIC_MAPBOX_TOKEN}
-                      initialViewState={{ longitude: centroMapa.longitude, latitude: centroMapa.latitude, zoom: 14.5, pitch: 65, bearing: -20 }}
-                      mapStyle="mapbox://styles/mapbox/standard"
-                      style={{ width: '100%', height: '100%' }}
-                      onLoad={() => { const m = mapRef.current?.getMap(); if (m) aplicarEstiloMapa(m, tod) }}
-                    >
-                      {conGPS.map((m: any) => {
-                        const tone = getMarkerTone(m.tipoMarcacion)
-                        const MIcon = tone.icon
-                        const ring = m.estado_ingreso === 'PUNTUAL' ? 'ring-4 ring-emerald-400/30' : 'ring-4 ring-red-400/30'
-                        return (
-                          <Marker key={m.id} latitude={m.lat} longitude={m.lng} anchor="bottom">
-                            <div className="relative flex flex-col items-center group cursor-pointer">
-                              <div className="pointer-events-none absolute left-1/2 bottom-full mb-3 -translate-x-1/2 opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-200 z-30 w-64">
-                                <div className="rounded-2xl border border-white/60 bg-white/95 backdrop-blur-xl shadow-xl overflow-hidden">
-                                  <div className={`h-1 w-full bg-gradient-to-r ${tone.gradient}`} />
-                                  <div className="p-3 flex items-start gap-2">
-                                    <div className={`shrink-0 w-10 h-10 rounded-xl overflow-hidden bg-slate-100 ${ring}`}>
-                                      {m.foto_url ? <img src={m.foto_url} alt="" className="w-full h-full object-cover" /> :
-                                        <div className="w-full h-full flex items-center justify-center font-black text-xs text-slate-500">{getInitials(m.nombres_completos)}</div>}
-                                    </div>
-                                    <div className="min-w-0 flex-1">
-                                      <p className="font-black text-xs text-slate-900 truncate uppercase">{m.nombres_completos}</p>
-                                      <p className="text-[9px] text-slate-400">{m.area}</p>
-                                      <div className="flex gap-1 mt-1">
-                                        <span className={`px-1.5 py-0.5 rounded text-[8px] font-black text-white ${tone.bg}`}>{tone.label}</span>
-                                        <span className={`px-1.5 py-0.5 rounded text-[8px] font-black ${m.estado_ingreso === 'PUNTUAL' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>{m.estado_ingreso}</span>
-                                      </div>
-                                    </div>
-                                  </div>
-                                  {m.textoLimpio && <p className="mx-3 mb-3 text-[10px] text-slate-500 bg-slate-50 rounded-lg p-2 line-clamp-2">{m.textoLimpio}</p>}
-                                </div>
-                              </div>
-                              <div className={`relative w-10 h-10 rounded-full overflow-hidden border-2 border-white shadow-xl ${ring}`}>
-                                {m.foto_url ? <img src={m.foto_url} alt="" className="w-full h-full object-cover" /> :
-                                  <div className="w-full h-full flex items-center justify-center font-black text-xs bg-slate-100 text-slate-600">{getInitials(m.nombres_completos)}</div>}
-                                <div className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border-2 border-white flex items-center justify-center ${tone.bg}`}>
-                                  <MIcon size={8} className="text-white" />
-                                </div>
-                              </div>
-                            </div>
-                          </Marker>
-                        )
-                      })}
-                      {/* Oficina principal: agrupa los ingresos por QR (sin GPS en la nota) */}
-                      {mapData.oficina.length > 0 && (
-                        <Marker latitude={OFICINA_LAT} longitude={OFICINA_LON} anchor="bottom">
-                          <div className="relative flex flex-col items-center group cursor-pointer">
-                            <div className="pointer-events-none absolute left-1/2 bottom-full mb-3 -translate-x-1/2 opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-200 z-40 w-72">
-                              <div className="rounded-2xl border border-white/60 bg-white/95 backdrop-blur-xl shadow-2xl overflow-hidden">
-                                <div className="h-1 w-full bg-gradient-to-r from-emerald-500 to-teal-400" />
-                                <div className="p-3">
-                                  <p className="font-black text-xs text-slate-900 uppercase">Oficina principal</p>
-                                  <p className="text-[9px] text-slate-400 mb-2">
-                                    {mapData.oficina.length} ingreso{mapData.oficina.length === 1 ? '' : 's'} por QR · GPS validado a 50 m
-                                  </p>
-                                  <div className="max-h-40 overflow-y-auto space-y-1">
-                                    {mapData.oficina.slice(0, 12).map((o: any) => (
-                                      <div key={o.id} className="flex items-center gap-2">
-                                        <span className={`w-1.5 h-1.5 rounded-full ${o.estado_ingreso === 'PUNTUAL' ? 'bg-emerald-500' : 'bg-red-500'}`} />
-                                        <span className="text-[10px] font-bold text-slate-700 truncate flex-1">{o.nombres_completos}</span>
-                                        <span className="text-[9px] tabular-nums text-slate-400">{horaEnPais(o.hora_ingreso, o.pais)}</span>
-                                      </div>
-                                    ))}
-                                    {mapData.oficina.length > 12 && (
-                                      <p className="text-[9px] text-slate-400 pt-1">+{mapData.oficina.length - 12} más…</p>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                            <div className="relative">
-                              <span className="absolute inset-0 rounded-2xl bg-emerald-400/40 animate-ping" />
-                              <div className="relative w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-500 border-2 border-white shadow-xl flex items-center justify-center">
-                                <ShieldCheck size={20} className="text-white" />
-                              </div>
-                              <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-slate-900 text-white text-[10px] font-black flex items-center justify-center border-2 border-white tabular-nums">
-                                {mapData.oficina.length}
-                              </span>
-                            </div>
-                          </div>
-                        </Marker>
-                      )}
-
-                      <FullscreenControl position="top-right" />
-                      <NavigationControl position="top-right" visualizePitch />
-                      <GeolocateControl position="top-right" />
-                    </MapGL>
-                  ) : (
-                    <div className="h-full flex flex-col items-center justify-center text-slate-400 p-8 text-center">
-                      <MapIcon size={36} className="mb-3 opacity-40" />
-                      <p className="font-bold text-sm">Falta NEXT_PUBLIC_MAPBOX_TOKEN</p>
-                    </div>
-                  )}
-                  <div className="absolute top-3 left-3 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-lg">
-                    <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-2">Leyenda</p>
-                    {[
-                      { color: 'bg-gradient-to-br from-emerald-600 to-teal-500', label: `Oficina (${mapData.oficina.length})` },
-                      { color: 'bg-blue-500', label: 'Obra' },
-                      { color: 'bg-purple-500', label: 'Externo' },
-                      { color: 'bg-amber-500', label: 'Nocturno' },
-                      { color: 'bg-sky-500', label: 'Remoto' },
-                      { color: 'bg-slate-500', label: 'Nota GPS' },
-                    ].map(l => (
-                      <div key={l.label} className="flex items-center gap-1.5 text-[9px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                        <div className={`w-2 h-2 rounded-full ${l.color}`} />{l.label}
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Resumen de cobertura: deja claro qué se ve y qué no */}
-                  <div className="absolute bottom-3 left-3 flex flex-wrap gap-2">
-                    <span className="rounded-lg bg-white/90 dark:bg-slate-900/90 backdrop-blur-md px-2.5 py-1.5 text-[9px] font-black text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 shadow-lg">
-                      📍 {mapData.campo.length} en campo · 🏢 {mapData.oficina.length} en oficina
-                    </span>
-                    {mapData.sinUbicacion.length > 0 && (
-                      <span
-                        className="rounded-lg bg-amber-50/95 dark:bg-amber-500/15 backdrop-blur-md px-2.5 py-1.5 text-[9px] font-black text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 shadow-lg"
-                        title="Marcaciones reales sin coordenadas (remoto sin GPS o sincronizadas offline). No se ubican en el mapa para no inventar posiciones."
+                <div className="flex flex-col lg:flex-row">
+                  <div className="relative w-full lg:w-auto lg:flex-1 min-w-0 h-[420px] sm:h-[520px] lg:h-[640px]">
+                    {process.env.NEXT_PUBLIC_MAPBOX_TOKEN ? (
+                      <MapGL ref={mapRef}
+                        mapboxAccessToken={process.env.NEXT_PUBLIC_MAPBOX_TOKEN}
+                        initialViewState={{ longitude: centroMapa.longitude, latitude: centroMapa.latitude, zoom: 14.5, pitch: 45, bearing: -15 }}
+                        mapStyle="mapbox://styles/mapbox/standard"
+                        style={{ width: '100%', height: '100%' }}
+                        onLoad={() => { const m = mapRef.current?.getMap(); if (m) aplicarEstiloMapa(m, isDark ? 'night' : tod); encuadrarMapa() }}
                       >
-                        ⚠️ {mapData.sinUbicacion.length} sin ubicación
-                      </span>
+                        {gruposCampo.map(g => g.length > 1 ? (
+                          <Marker key={g[0].id} latitude={g[0].lat} longitude={g[0].lng} anchor="center">
+                            <button onClick={() => enfocarEnMapa(g[0])} aria-label={`${g.length} personas en el mismo lugar`}
+                              className="w-10 h-10 rounded-full bg-slate-900 text-white border-[3px] border-white shadow-lg text-[13px] font-extrabold flex items-center justify-center">+{g.length}</button>
+                          </Marker>
+                        ) : (
+                          <Marker key={g[0].id} latitude={g[0].lat} longitude={g[0].lng} anchor="bottom" style={{ zIndex: g[0].id === seleccionMapa ? 3 : 1 }}>
+                            <PinPersona m={g[0]} sel={g[0].id === seleccionMapa} onClick={() => enfocarEnMapa(g[0])} />
+                          </Marker>
+                        ))}
+                        {mapData.oficina.length > 0 && !tiposOcultos.includes('oficina') && (
+                          <Marker latitude={OFICINA_LAT} longitude={OFICINA_LON} anchor="bottom">
+                            <button onClick={enfocarOficina} aria-label={`Oficina: ${mapData.oficina.length} marcaron con huella`} className="flex flex-col items-center">
+                              <span className="relative w-[52px] h-[52px] rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-500 border-[3px] border-white shadow-xl shadow-emerald-600/30 flex items-center justify-center text-white">
+                                <Building2 size={22} />
+                                <span className="absolute -top-2.5 -right-3 min-w-6 h-[22px] px-1.5 rounded-full bg-slate-900 text-white text-xs font-extrabold flex items-center justify-center border-2 border-white tabular-nums">{mapData.oficina.length}</span>
+                              </span>
+                              <span className="mt-1.5 px-2 py-0.5 rounded-lg bg-white/95 text-[11px] font-bold text-emerald-800 whitespace-nowrap shadow-sm">Oficina RUAG</span>
+                            </button>
+                          </Marker>
+                        )}
+                        {seleccionado && (
+                          <Marker latitude={seleccionado.lat} longitude={seleccionado.lng} anchor="bottom" offset={[0, -62]} style={{ zIndex: 10 }}>
+                            <TarjetaMapa m={seleccionado} esHoy={esHoy} onCerrar={() => setSeleccionMapa(null)}
+                              onVerRegistro={() => { setVistaActual('lista'); setBusqueda(seleccionado.dni) }} />
+                          </Marker>
+                        )}
+                        <NavigationControl position="top-right" visualizePitch />
+                        <FullscreenControl position="top-right" />
+                      </MapGL>
+                    ) : (
+                      <div className="h-full flex flex-col items-center justify-center text-slate-500 p-8 text-center bg-slate-100 dark:bg-slate-950">
+                        <MapIcon size={36} className="mb-3 opacity-50" />
+                        <p className="font-semibold text-sm">Falta NEXT_PUBLIC_MAPBOX_TOKEN</p>
+                      </div>
                     )}
+
+                    {/* Tipos: también funcionan como filtros */}
+                    <div className="absolute left-3 top-3 right-14 flex flex-wrap gap-1.5 pointer-events-none">
+                      {([['oficina', 'Oficina', mapData.oficina.length, '#10B981'],
+                        ...(['obra', 'externo', 'nocturno', 'remoto'] as const).map(k => [k, ORIGEN_UI[k].label, mapData.campo.filter(m => origenDe(m.notas) === k).length, ORIGEN_UI[k].color] as const)] as const)
+                        .filter(([, , n]) => n > 0)
+                        .map(([k, label, n, color]) => {
+                          const oculto = tiposOcultos.includes(k)
+                          return (
+                            <button key={k} aria-pressed={!oculto} onClick={() => setTiposOcultos(t => oculto ? t.filter(x => x !== k) : [...t, k])}
+                              className={`pointer-events-auto h-8 px-2.5 rounded-full border text-[13px] font-semibold flex items-center gap-1.5 shadow-sm transition-opacity ${oculto ? 'opacity-50' : ''} bg-white/95 dark:bg-slate-900/95 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100`}>
+                              <span className="w-2.5 h-2.5 rounded-full" style={{ background: oculto ? '#CBD5E1' : color }} />{label}
+                              <span className="font-bold text-slate-500 dark:text-slate-400 tabular-nums">{n}</span>
+                            </button>
+                          )
+                        })}
+                    </div>
+                    <div className="absolute left-3 bottom-3 flex flex-wrap gap-1.5 pointer-events-none">
+                      <span className="h-8 px-3 rounded-full bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5 shadow-sm">
+                        <MapPin size={13} /> {mapData.campo.length} en campo · {mapData.oficina.length} en oficina
+                      </span>
+                      {mapData.sinUbicacion.length > 0 && (
+                        <span title="Marcas reales sin coordenadas (remoto sin GPS, manuales o sin conexión). No se ubican para no inventar posiciones."
+                          className="pointer-events-auto h-8 px-3 rounded-full bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-xs font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5 shadow-sm">
+                          <AlertCircle size={13} /> {mapData.sinUbicacion.length} sin ubicación
+                        </span>
+                      )}
+                    </div>
                   </div>
+
+                  <MapaLista oficina={mapData.oficina} campo={mapData.campo} sinUbicacion={mapData.sinUbicacion} seleccion={seleccionMapa}
+                    busq={busqMapa} onBusq={setBusqMapa} verOficina={verOficinaMapa} onVerOficina={() => setVerOficinaMapa(v => !v)}
+                    onElegir={enfocarEnMapa} onOficina={enfocarOficina} />
                 </div>
               )}
             </div>
           </div>
+
+          {vistaActual === 'lista' && (
+            <aside className="hidden min-[1400px]:flex w-[300px] shrink-0 flex-col gap-4">
+              <ComoMarcaron r={resumen} />
+              <CumpleCard hoy={cumpleHoy} proximos={cumpleProximos} verTodos={verTodosCumple} onVerTodos={() => setVerTodosCumple(v => !v)} />
+            </aside>
+          )}
         </div>
       </main>
 
@@ -2927,10 +2797,130 @@ function ModalAsistenciaManual({ onClose, onSuccess }: { onClose: () => void; on
   )
 }
 
-// ─── FotocheckRow ─────────────────────────────────────────────────────────────
+// ─── Mapa: pin, tarjeta y lista lateral ───────────────────────────────────────
 
-function FotocheckRow({ data, index, modoEdicion, onActualizar, onCambiarEstado, onAbrirNota, onBorrarNota, onBorrarRegistro, onActualizarNombre, onDarDeBaja }: {
-  data: any; index: number; modoEdicion: boolean
+function PinPersona({ m, sel, onClick }: { m: any; sel: boolean; onClick: () => void }) {
+  const o = ORIGEN_UI[origenDe(m.notas)]
+  const size = sel ? 46 : 40
+  return (
+    <button onClick={onClick} aria-label={`${nombrePropio(m.nombres_completos)} · ${o.label}`} className="flex flex-col items-center">
+      <span className="relative rounded-full border-[3px] bg-white" style={{ borderColor: o.color, boxShadow: sel ? `0 0 0 4px ${o.color}40, 0 6px 16px rgba(15,23,42,.28)` : '0 4px 12px rgba(15,23,42,.25)' }}>
+        <Avatar foto={m.foto_url} nombre={m.nombres_completos} dni={m.dni} size={size - 6} />
+        <span className={`absolute -right-1 -bottom-1 w-3.5 h-3.5 rounded-full border-2 border-white ${m.estado_ingreso === 'PUNTUAL' ? 'bg-emerald-500' : 'bg-red-500'}`} />
+      </span>
+      <span className="w-0 h-0 -mt-px border-x-[6px] border-x-transparent border-t-[8px]" style={{ borderTopColor: o.color }} />
+    </button>
+  )
+}
+
+function TarjetaMapa({ m, esHoy, onCerrar, onVerRegistro }: { m: any; esHoy: boolean; onCerrar: () => void; onVerRegistro: () => void }) {
+  const o = ORIGEN_UI[origenDe(m.notas)]
+  const est = ESTADO_UI[m.estado_ingreso] ?? ESTADO_UI['SIN MARCAR']
+  const pill = 'inline-flex items-center gap-1 h-6 px-2 rounded-full text-xs font-semibold'
+  return (
+    <div className="w-[280px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden text-left cursor-default">
+      <div className="p-3.5 flex items-center gap-3">
+        <Avatar foto={m.foto_url} nombre={m.nombres_completos} dni={m.dni} size={44} />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">{nombrePropio(m.nombres_completos)}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{nombrePropio(m.area)}{m.empresa ? ` · ${m.empresa}` : ''}</p>
+        </div>
+        <button onClick={onCerrar} aria-label="Cerrar" className="w-8 h-8 shrink-0 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center"><X size={16} /></button>
+      </div>
+      <div className="px-3.5 pb-3 flex flex-wrap gap-1.5">
+        <span className={`${pill} ${o.cls}`}><o.Icon size={13} style={{ color: o.color }} />{o.label}</span>
+        <span className={`${pill} ${est.cls}`}><span className={`w-1.5 h-1.5 rounded-full ${est.dot}`} />{est.label}</span>
+        {esManual(m.notas) && <span className={`${pill} text-blue-700 bg-blue-50 dark:text-blue-300 dark:bg-blue-500/15`}><UserPlus size={13} />Manual</span>}
+      </div>
+      <div className="mx-3.5 px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 grid grid-cols-2 gap-x-3 gap-y-0.5">
+        <p className="text-[11px] text-slate-500">Entrada</p><p className="text-[11px] text-slate-500">Salida</p>
+        <p className={`text-sm font-bold tabular-nums ${m.estado_ingreso === 'PUNTUAL' ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}`}>{horaEnPais(m.hora_ingreso, m.pais)}</p>
+        <p className="text-sm font-bold tabular-nums text-slate-800 dark:text-slate-100">{m.hora_salida ? horaEnPais(m.hora_salida, m.pais) : <span className="font-medium text-slate-500">{esHoy ? 'Pendiente' : 'Sin salida'}</span>}</p>
+      </div>
+      {m.textoLimpio && <p className="px-3.5 pt-2.5 text-[13px] leading-snug text-slate-600 dark:text-slate-300 line-clamp-3"><MapPin size={13} className="inline -mt-0.5 mr-1 text-slate-400" />{m.textoLimpio}</p>}
+      <div className="flex gap-2 p-3.5">
+        <a href={`https://www.google.com/maps/dir/?api=1&destination=${m.lat},${m.lng}`} target="_blank" rel="noopener noreferrer" className={`${BTN} flex-1 justify-center h-9 px-2 text-[13px] whitespace-nowrap`}><Navigation size={14} /> Cómo llegar</a>
+        <button onClick={onVerRegistro} className={`${BTN} flex-1 justify-center h-9 px-2 text-[13px] whitespace-nowrap`}>Ver registro</button>
+      </div>
+    </div>
+  )
+}
+
+function MapaLista({ oficina, campo, sinUbicacion, seleccion, busq, onBusq, verOficina, onVerOficina, onElegir, onOficina }: {
+  oficina: any[]; campo: any[]; sinUbicacion: any[]; seleccion: string | null; busq: string; onBusq: (v: string) => void
+  verOficina: boolean; onVerOficina: () => void; onElegir: (m: any) => void; onOficina: () => void
+}) {
+  const q = busq.toLowerCase().trim()
+  const pasa = (m: any) => !q || m.nombres_completos?.toLowerCase().includes(q) || String(m.dni).includes(q)
+  const titulo = (t: string, n: number) => <p className="flex items-center justify-between px-3 pt-3 pb-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">{t}<span className="tabular-nums">{n}</span></p>
+  const item = (m: any, modo: 'gps' | 'oficina' | 'sin') => {
+    const conGps = modo === 'gps'
+    const o = ORIGEN_UI[origenDe(m.notas)]
+    const sel = m.id === seleccion
+    const sub = conGps ? `${o.label}${m.textoLimpio ? ` · ${m.textoLimpio}` : ''}` : modo === 'oficina' ? `${o.label} · oficina` : `${o.label}${esManual(m.notas) ? ' · manual' : ''} · sin GPS`
+    const contenido = (
+      <>
+        <Avatar foto={m.foto_url} nombre={m.nombres_completos} dni={m.dni} size={34} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">{nombrePropio(m.nombres_completos)}</span>
+          <span className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 min-w-0"><o.Icon size={12} className="shrink-0" style={{ color: o.color }} /><span className="truncate">{sub}</span></span>
+        </span>
+        <span className={`text-[13px] font-bold tabular-nums ${m.estado_ingreso === 'PUNTUAL' ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}`}>{horaEnPais(m.hora_ingreso, m.pais)}</span>
+      </>
+    )
+    const cls = `w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left ${sel ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`
+    return conGps
+      ? <button key={m.id} onClick={() => onElegir(m)} className={`${cls} hover:bg-slate-50 dark:hover:bg-slate-800/60`}>{contenido}</button>
+      : <div key={m.id} className={`${cls} opacity-80`}>{contenido}</div>
+  }
+  const of = oficina.filter(pasa), ca = campo.filter(pasa), su = sinUbicacion.filter(pasa)
+  return (
+    <div className="lg:w-[330px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 flex flex-col lg:h-[640px]">
+      <div className="p-3 pb-1">
+        <div className="relative">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+          <input type="search" value={busq} onChange={e => onBusq(e.target.value)} placeholder="Buscar en el mapa…" aria-label="Buscar en el mapa"
+            className="w-full h-10 pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/50 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-blue-500" />
+        </div>
+      </div>
+      <div className="flex-1 overflow-y-auto px-2 pb-3">
+        {of.length > 0 && (<>
+          {titulo('Oficina', of.length)}
+          <div className="mx-1 rounded-xl border border-slate-200 dark:border-slate-700">
+            <div className="flex items-center gap-2.5 px-3 py-2">
+              <button onClick={onOficina} aria-label="Ver la oficina en el mapa" className="w-[34px] h-[34px] shrink-0 rounded-[10px] bg-gradient-to-br from-emerald-600 to-teal-500 text-white flex items-center justify-center"><Fingerprint size={16} /></button>
+              <button onClick={onVerOficina} aria-expanded={verOficina} className="min-w-0 flex-1 flex items-center gap-2 text-left">
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13px] font-semibold text-slate-900 dark:text-slate-100">{of.length} marcaron en la oficina</span>
+                  <span className="flex items-center mt-1">
+                    {of.slice(0, 5).map((m, i) => <span key={m.id} className={`rounded-full ring-2 ring-white dark:ring-slate-900 ${i ? '-ml-2' : ''}`}><Avatar foto={m.foto_url} nombre={m.nombres_completos} dni={m.dni} size={24} /></span>)}
+                    {of.length > 5 && <span className="ml-1.5 text-[11px] text-slate-500">+{of.length - 5}</span>}
+                  </span>
+                </span>
+                <ChevronDown size={16} className={`shrink-0 text-slate-400 transition-transform ${verOficina ? 'rotate-180' : ''}`} />
+              </button>
+            </div>
+            {verOficina && <div className="border-t border-slate-100 dark:border-slate-800 py-1">{of.map(m => item(m, 'oficina'))}</div>}
+          </div>
+        </>)}
+        {titulo('En campo', ca.length)}
+        {ca.length ? ca.map(m => item(m, 'gps')) : <p className="px-3 py-2 text-[13px] text-slate-500 dark:text-slate-400">Nadie marcó en campo.</p>}
+        {su.length > 0 && (<>{titulo('Sin ubicación', su.length)}{su.map(m => item(m, 'sin'))}</>)}
+      </div>
+    </div>
+  )
+}
+
+// ─── FotocheckRow ─────────────────────────────────────────────────────────────
+// Una fila de la tabla (en pantallas angostas, una fila compacta). Mantiene todo el modo edición.
+
+// En modo edición las horas son campos editables y hay más acciones: columnas más anchas.
+const filaGrid = (edicion: boolean) => edicion
+  ? 'lg:grid lg:grid-cols-[minmax(0,1.5fr)_64px_minmax(0,1fr)_120px_100px_124px_64px_150px] lg:gap-x-3 lg:items-center'
+  : 'lg:grid lg:grid-cols-[minmax(0,1.7fr)_72px_minmax(0,1fr)_120px_76px_76px_70px_40px] lg:gap-x-3 lg:items-center'
+
+function FotocheckRow({ data, esHoy, modoEdicion, onActualizar, onCambiarEstado, onAbrirNota, onBorrarNota, onBorrarRegistro, onActualizarNombre, onDarDeBaja }: {
+  data: any; esHoy: boolean; modoEdicion: boolean
   onActualizar: (id: string, campo: 'hora_ingreso' | 'hora_salida', hora: string | null, fechaBase: string) => void
   onCambiarEstado: (id: string, estadoActual: string) => void
   onAbrirNota: (n: any) => void
@@ -2941,322 +2931,162 @@ function FotocheckRow({ data, index, modoEdicion, onActualizar, onCambiarEstado,
 }) {
   const [editandoNombre, setEditandoNombre] = useState(false)
   const [nombreTemp, setNombreTemp] = useState(data.nombres_completos)
+  const esSinMarca = !!data._sinMarca
   const esSintetica = !!data._syntheticInasistencia
   const esInasistencia = data.estado_ingreso === 'INASISTENCIA'
   const esDescansoMedico = data.estado_ingreso === 'DESCANSO MEDICO'
   const esVacaciones = data.estado_ingreso === 'VACACIONES'
   const esFeriado = data.estado_ingreso === 'FERIADO'
-  const isPuntual  = data.estado_ingreso === 'PUNTUAL'
-  const entroAyer  = !!data._entroAyer
-  const saleHoy    = !!data._saleHoy
-  const tieneSalida = !!data.hora_salida
-  const nota   = extraerDetalleNota(data.notas)
-  const tone   = getMarkerTone(nota.tipoMarcacion)
-  const NIcon  = tone.icon
-  const horas  = (esDescansoMedico || esVacaciones || esFeriado) ? '—' : calcHoras(data.hora_ingreso, data.hora_salida)
-  const esNocturno = data.notas?.startsWith('Turno Nocturno') ?? false
-  const esRemoto   = data.notas?.startsWith('Trabajo Remoto') ?? false
-  // Trabajador fuera de Perú: se muestra su hora local + bandera para evitar confusión
+  const esPresencia = data.estado_ingreso === 'PUNTUAL' || data.estado_ingreso === 'TARDANZA'
+  const isPuntual = data.estado_ingreso === 'PUNTUAL'
+  const entroAyer = !!data._entroAyer
+  const saleHoy = !!data._saleHoy
+  const nota = extraerDetalleNota(data.notas)
+  const origen = ORIGEN_UI[origenDe(data.notas)]
+  const OIcon = origen.Icon
+  const estadoUi = ESTADO_UI[data.estado_ingreso] ?? ESTADO_UI['SIN MARCAR']
+  const horas = esPresencia ? calcHoras(data.hora_ingreso, data.hora_salida) : '—'
   const esOtroPais = Boolean(data.pais) && data.pais !== DEFAULT_COUNTRY
-  const esOffline  = (data.notas ?? '').includes('[OFFLINE]')
-  const hasBadge = entroAyer || saleHoy || esOffline || esInasistencia || esDescansoMedico || esVacaciones || esFeriado || esRemoto
-  const puedeEditarRegistro = modoEdicion && (!esSintetica || esInasistencia || esDescansoMedico)
+  const esOffline = (data.notas ?? '').includes('[OFFLINE]')
+  const manual = esManual(data.notas)
+  const puedeEditarRegistro = modoEdicion && !esSinMarca && (!esSintetica || esInasistencia || esDescansoMedico)
+  const horaIngreso = esPresencia ? horaEnPais(data.hora_ingreso, data.pais) : '—'
+  const horaSalida = data.hora_salida && esPresencia ? horaEnPais(data.hora_salida, data.pais) : null
+  const colorEntrada = isPuntual ? 'text-emerald-700 dark:text-emerald-400' : esPresencia ? 'text-red-700 dark:text-red-400' : 'text-slate-400'
+  const subEntrada = !esPresencia ? null
+    : saleHoy ? 'entró ayer'
+    : entroAyer ? 'sale mañana'
+    : esOtroPais ? `${horaEnPais(data.hora_ingreso, DEFAULT_COUNTRY)} en Lima` : null
+  const sinSalida = esPresencia && !data.hora_salida
+  const textoSinSalida = esHoy ? 'Pendiente' : 'Sin salida'
+  const pill = 'inline-flex items-center gap-1 h-6 px-2 rounded-full text-xs font-semibold whitespace-nowrap'
+  const verNota = () => onAbrirNota({ nombre: nombrePropio(data.nombres_completos), nota: nota.textoLimpio, hora: horaIngreso, tipoObra: nota.tipoMarcacion, estadoIngreso: data.estado_ingreso })
+  const horaInput = (iso?: string | null) => (iso ? format(new Date(iso), 'HH:mm') : '')
+  const inputHora = 'h-8 w-[96px] rounded-lg border border-blue-300 dark:border-blue-500/40 bg-blue-50/60 dark:bg-blue-500/10 px-1.5 text-sm font-semibold text-blue-700 dark:text-blue-300 outline-none focus:ring-2 focus:ring-blue-500/30'
 
-  // Acentos por estado para gradient + ring del card
-  const accent = esFeriado ? { ring: '#0D9488', tint: 'rgba(13,148,136,0.05)', border: 'rgba(45,212,191,0.5)' }
-    : esVacaciones ? { ring: '#0891B2', tint: 'rgba(8,145,178,0.06)', border: 'rgba(34,211,238,0.45)' }
-    : esDescansoMedico ? { ring: '#A21CAF', tint: 'rgba(217,70,239,0.06)', border: 'rgba(232,121,249,0.45)' }
-    : esInasistencia ? { ring: '#F97316', tint: 'rgba(249,115,22,0.06)', border: 'rgba(251,146,60,0.45)' }
-    : entroAyer || saleHoy ? { ring: '#D97706', tint: 'rgba(245,158,11,0.05)', border: 'rgba(252,211,77,0.5)' }
-    : esOffline ? { ring: '#7C3AED', tint: 'rgba(124,58,237,0.05)', border: 'rgba(167,139,250,0.45)' }
-    : isPuntual ? { ring: '#059669', tint: 'rgba(16,185,129,0.04)', border: 'rgba(167,243,208,0.7)' }
-    : { ring: '#DC2626', tint: 'rgba(239,68,68,0.05)', border: 'rgba(252,165,165,0.6)' }
+  const guardarNombre = () => {
+    if (nombreTemp.trim() && nombreTemp.trim() !== data.nombres_completos) onActualizarNombre(data.id, data.dni, nombreTemp)
+    setEditandoNombre(false)
+  }
 
   return (
-    <motion.div
-      variants={{ hidden: { opacity: 0, x: -10 }, show: { opacity: 1, x: 0, transition: { type: 'spring', stiffness: 380, damping: 28 } } }}
-      whileHover={{ scale: 1.005, y: -2 }}
-      transition={{ duration: 0.2 }}
-      className={`group relative flex items-center justify-between rounded-2xl border bg-white dark:bg-slate-900 shadow-sm hover:shadow-lg hover:shadow-slate-900/5 transition-all
-        ${hasBadge ? 'pt-7 pb-4 px-4 sm:pt-8 sm:pb-5 sm:px-5' : 'p-4 sm:p-5'}`}
-      style={{
-        borderColor: accent.border,
-        backgroundImage: `linear-gradient(135deg, ${accent.tint}, transparent 45%)`,
-      }}
-    >
-      {/* Barra acento lateral izquierda */}
-      <span className="absolute left-0 top-1/2 -translate-y-1/2 h-10 w-1 rounded-r-full" style={{ background: accent.ring }} />
-
-      {entroAyer && (
-        <div className="absolute -top-2.5 left-4 z-10 flex items-center gap-1 bg-gradient-to-r from-amber-500 to-orange-500 text-white text-[8px] font-black px-2.5 py-1 rounded-full shadow-md shadow-amber-500/30">
-          <Moon size={8} /> NOCTURNO · Entró {new Date(data.hora_ingreso).toLocaleTimeString('es-PE', { timeZone:'America/Lima', hour:'2-digit', minute:'2-digit', hour12:true })} · Sale mañana
-        </div>
-      )}
-      {saleHoy && (
-        <div className="absolute -top-2.5 left-4 z-10 flex items-center gap-1 bg-gradient-to-r from-indigo-500 to-blue-500 text-white text-[8px] font-black px-2.5 py-1 rounded-full shadow-md shadow-indigo-500/30">
-          <Moon size={8} /> SALIDA HOY · Entró ayer {new Date(data.hora_ingreso).toLocaleTimeString('es-PE', { timeZone:'America/Lima', hour:'2-digit', minute:'2-digit', hour12:true })}
-          {data.hora_salida && ` · Salió ${new Date(data.hora_salida).toLocaleTimeString('es-PE', { timeZone:'America/Lima', hour:'2-digit', minute:'2-digit', hour12:true })}`}
-        </div>
-      )}
-      {esOffline && (
-        <div className="absolute -top-2.5 left-4 z-10 flex items-center gap-1 bg-gradient-to-r from-violet-600 to-purple-600 text-white text-[8px] font-black px-2.5 py-1 rounded-full shadow-md shadow-violet-500/30">
-          📵 SIN CONEXIÓN · Sincronizado offline
-        </div>
-      )}
-      {esRemoto && (
-        <div className="absolute -top-2.5 left-4 z-10 flex items-center gap-1 bg-gradient-to-r from-teal-600 via-sky-500 to-indigo-500 text-white text-[8px] font-black px-2.5 py-1 rounded-full shadow-md shadow-sky-500/30">
-          <Laptop size={8} /> TRABAJO REMOTO · Sin tardanza
-        </div>
-      )}
-      {esInasistencia && (
-        <div className="absolute -top-2.5 left-4 z-10 flex items-center gap-1 bg-gradient-to-r from-orange-500 to-red-500 text-white text-[8px] font-black px-2.5 py-1 rounded-full shadow-md shadow-orange-500/30">
-          ✗ INASISTENCIA · Sin registro en el día
-        </div>
-      )}
-      {esDescansoMedico && (
-        <div className="absolute -top-2.5 left-4 z-10 flex items-center gap-1 bg-gradient-to-r from-fuchsia-600 to-pink-600 text-white text-[8px] font-black px-2.5 py-1 rounded-full shadow-md shadow-fuchsia-500/30">
-          <Stethoscope size={8} /> DESCANSO MEDICO · Justificado
-        </div>
-      )}
-      {esVacaciones && (
-        <div className="absolute -top-2.5 left-4 z-10 flex items-center gap-1 bg-gradient-to-r from-cyan-500 to-blue-500 text-white text-[8px] font-black px-2.5 py-1 rounded-full shadow-md shadow-cyan-500/30">
-          🏖️ VACACIONES · Aprobada
-        </div>
-      )}
-      {esFeriado && (
-        <div className="absolute -top-2.5 left-4 z-10 flex items-center gap-1 bg-gradient-to-r from-teal-500 to-emerald-500 text-white text-[8px] font-black px-2.5 py-1 rounded-full shadow-md shadow-teal-500/30">
-          🎌 FERIADO · Día no laborable
-        </div>
-      )}
-
-      {/* Avatar */}
-      <div className="flex items-center gap-3.5 flex-1 min-w-0 pr-3">
+    <div role="row" className={`group flex items-center gap-3 px-3 sm:px-4 py-3 lg:py-2.5 border-b border-slate-100 dark:border-slate-800/80 hover:bg-slate-50/80 dark:hover:bg-slate-800/30 transition-colors ${filaGrid(modoEdicion)}`}>
+      {/* Trabajador */}
+      <div role="cell" className="flex items-center gap-3 min-w-0 flex-1">
         <div className="relative shrink-0">
-          {/* Aro acento */}
-          <div className="absolute -inset-0.5 rounded-full opacity-70" style={{ background: `conic-gradient(from 0deg, ${accent.ring}, ${accent.ring}33, ${accent.ring})` }} />
-          <div className="relative w-14 h-14 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800 ring-2 ring-white dark:ring-slate-900">
-            {data.foto_url ? <img src={data.foto_url} alt="" className="w-full h-full object-cover" /> :
-              <div className="w-full h-full flex items-center justify-center font-black text-slate-400 text-sm">{getInitials(data.nombres_completos)}</div>}
-          </div>
-          {/* Status dot */}
-          <div className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border-[2.5px] border-white dark:border-slate-900 flex items-center justify-center ${esFeriado ? 'bg-teal-500' : esVacaciones ? 'bg-cyan-500' : esDescansoMedico ? 'bg-fuchsia-500' : esInasistencia ? 'bg-orange-400' : isPuntual ? 'bg-emerald-500' : 'bg-red-500'}`}>
-            {isPuntual && !esDescansoMedico && !esInasistencia && !esVacaciones && !esFeriado && <CheckCircle2 size={9} className="text-white" strokeWidth={3} />}
-          </div>
-          {esNocturno && <div className="absolute -top-0.5 -left-0.5 w-4 h-4 rounded-full bg-amber-400 border-[2.5px] border-white dark:border-slate-900 flex items-center justify-center shadow-sm"><Moon size={8} className="text-white" /></div>}
-          {esOffline && !esNocturno && <div className="absolute -top-0.5 -left-0.5 w-4 h-4 rounded-full bg-violet-500 border-[2.5px] border-white dark:border-slate-900 flex items-center justify-center text-white text-[7px] font-black leading-none">📵</div>}
+          <Avatar foto={data.foto_url} nombre={data.nombres_completos} dni={data.dni} size={38} />
+          <span className={`lg:hidden absolute -right-0.5 -bottom-0.5 w-3 h-3 rounded-full border-2 border-white dark:border-slate-900 ${estadoUi.dot}`} />
         </div>
         <div className="min-w-0 flex-1">
           {puedeEditarRegistro && editandoNombre ? (
-            <div className="flex items-center gap-1.5 mb-0.5">
-              <input
-                autoFocus
-                value={nombreTemp}
-                onChange={e => setNombreTemp(e.target.value.toUpperCase())}
-                onBlur={() => {
-                  if (nombreTemp.trim() && nombreTemp.trim() !== data.nombres_completos) {
-                    onActualizarNombre(data.id, data.dni, nombreTemp)
-                  }
-                  setEditandoNombre(false)
-                }}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') {
-                    if (nombreTemp.trim() && nombreTemp.trim() !== data.nombres_completos) {
-                      onActualizarNombre(data.id, data.dni, nombreTemp)
-                    }
-                    setEditandoNombre(false)
-                  }
-                  if (e.key === 'Escape') { setNombreTemp(data.nombres_completos); setEditandoNombre(false) }
-                }}
-                className="flex-1 bg-transparent border-b-2 border-blue-500 outline-none text-sm font-black text-slate-800 dark:text-slate-100 uppercase tracking-tight min-w-0"
-              />
-            </div>
+            <input autoFocus value={nombreTemp} aria-label="Nombre del trabajador"
+              onChange={e => setNombreTemp(e.target.value.toUpperCase())}
+              onBlur={guardarNombre}
+              onKeyDown={e => { if (e.key === 'Enter') guardarNombre(); if (e.key === 'Escape') { setNombreTemp(data.nombres_completos); setEditandoNombre(false) } }}
+              className="w-full bg-transparent border-b-2 border-blue-500 outline-none text-sm font-semibold text-slate-900 dark:text-white uppercase" />
           ) : (
-            <div
-              className={`flex items-center gap-1 group/name ${puedeEditarRegistro ? 'cursor-pointer' : ''}`}
-              onClick={() => { if (puedeEditarRegistro) { setNombreTemp(data.nombres_completos); setEditandoNombre(true) } }}
-              title={puedeEditarRegistro ? 'Clic para editar nombre' : undefined}
-            >
-              <div className="hidden lg:block max-w-[240px] xl:max-w-[300px]">
-                <p className="font-black text-slate-800 dark:text-slate-100 text-base uppercase tracking-tight truncate">{data.nombres_completos}</p>
-              </div>
-              <div className="lg:hidden mq-wrap max-w-[130px] sm:max-w-[200px]">
-                <span className="mq-inner font-black text-slate-800 dark:text-slate-100 text-base uppercase tracking-tight">{data.nombres_completos}</span>
-              </div>
-              {puedeEditarRegistro && <span className="opacity-0 group-hover/name:opacity-100 transition-opacity text-blue-400 shrink-0" title="Editar nombre">✏️</span>}
-            </div>
+            <p onClick={() => { if (puedeEditarRegistro) { setNombreTemp(data.nombres_completos); setEditandoNombre(true) } }}
+              title={puedeEditarRegistro ? 'Clic para editar el nombre' : data.nombres_completos}
+              className={`text-sm font-semibold text-slate-900 dark:text-slate-100 line-clamp-2 lg:line-clamp-none lg:truncate break-words ${puedeEditarRegistro ? 'cursor-pointer hover:text-blue-600' : ''}`}>
+              {nombrePropio(data.nombres_completos)}
+            </p>
           )}
-          <div className="flex items-center gap-2 mt-1 flex-wrap">
-            <span className="px-1.5 py-[1px] rounded-md text-[9px] font-mono text-slate-500 bg-slate-100 dark:bg-slate-800 dark:text-slate-400">{data.dni}</span>
-            {esOtroPais && (
-              <span
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                title={`Marca en horario de ${countryOf(data.pais).name}`}
-              >
-                <CountryFlag code={data.pais} size={13} />
-                {countryOf(data.pais).name}
-              </span>
-            )}
-            {esRemoto && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black text-white uppercase tracking-wider bg-gradient-to-r from-teal-600 to-indigo-500">
-                <Laptop size={9} strokeWidth={3} /> REMOTO
-              </span>
-            )}
-            {data.empresa && (
-              <span
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black text-white uppercase tracking-wider"
-                style={{
-                  background: data.empresa === 'RUAG'
-                    ? 'linear-gradient(90deg, #047857, #22C55E)'
-                    : data.empresa === 'ARUG'
-                    ? 'linear-gradient(90deg, #1D4ED8, #38BDF8)'
-                    : 'linear-gradient(90deg, #B45309, #FBBF24)',
-                }}
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-white/90" />
-                {data.empresa}
-              </span>
-            )}
-            <span className="hidden sm:inline-flex items-center gap-1 text-[9px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              <span className="w-1 h-1 rounded-full bg-slate-300 dark:bg-slate-600" />
-              {data.area}
-            </span>
-            {esFeriado ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-teal-100 text-teal-700 dark:bg-teal-500/15 dark:text-teal-300">
-                <span className="w-1.5 h-1.5 rounded-full bg-teal-500" /> FERIADO
-              </span>
-            ) : esVacaciones ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-cyan-100 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-300">
-                <span className="w-1.5 h-1.5 rounded-full bg-cyan-500" /> VACACIONES
-              </span>
-            ) : esDescansoMedico ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-500/15 dark:text-fuchsia-300">
-                <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-500" /> DESCANSO MEDICO
-              </span>
-            ) : esInasistencia ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">
-                <span className="w-1.5 h-1.5 rounded-full bg-orange-500" /> INASISTENCIA
-              </span>
-            ) : puedeEditarRegistro ? (
-              <button onClick={() => onCambiarEstado(data.id, data.estado_ingreso)}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black border transition-all hover:scale-105 active:scale-95
-                  ${isPuntual ? 'bg-emerald-100 text-emerald-700 border-emerald-300 hover:bg-red-50 hover:text-red-600 hover:border-red-300' : 'bg-red-100 text-red-700 border-red-300 hover:bg-emerald-50 hover:text-emerald-600 hover:border-emerald-300'}`}>
-                <span className={`w-1.5 h-1.5 rounded-full ${isPuntual ? 'bg-emerald-500' : 'bg-red-500'}`} />
-                {data.estado_ingreso} ⇄
-              </button>
-            ) : (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black ${isPuntual ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400' : 'bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-400'}`}>
-                <span className={`w-1.5 h-1.5 rounded-full ${isPuntual ? 'bg-emerald-500' : 'bg-red-500'}`} />
-                {data.estado_ingreso}
-              </span>
-            )}
-            {esManual(data.notas) && (
-              <span title="Registrado a mano por RRHH" className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
-                <UserPlus size={9} strokeWidth={3} /> MANUAL
-              </span>
-            )}
-          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+            {esPresencia && <span className="lg:hidden"><OIcon size={12} className="inline -mt-0.5 mr-1" style={{ color: origen.color }} />{origen.label}{manual ? ' · manual' : ''}{saleHoy ? ' · entró ayer' : ''} · </span>}
+            <span className="hidden sm:inline lg:inline">{data.dni} · </span>{nombrePropio(data.area)}
+          </p>
         </div>
       </div>
 
-      {/* Times */}
-      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-        {/* Entrada tile */}
-        <div className="flex flex-col items-center px-2.5 py-1.5 rounded-xl border bg-white/60 dark:bg-slate-950/40 dark:border-slate-800 min-w-[58px]"
-          style={{ borderColor: 'rgba(226,232,240,0.9)' }}>
-          <span className="text-[8px] font-black text-slate-400 uppercase tracking-wider">Entrada</span>
-          {puedeEditarRegistro ? (
-            <input type="time" defaultValue={(esInasistencia || esDescansoMedico || esVacaciones || esFeriado) ? '' : format(new Date(data.hora_ingreso), 'HH:mm')}
-              className="bg-transparent border-b border-blue-500 text-xs font-black text-blue-600 outline-none w-14 text-center"
-              onBlur={e => {
-                const current = (esInasistencia || esDescansoMedico || esVacaciones || esFeriado) ? '' : format(new Date(data.hora_ingreso), 'HH:mm')
-                if (e.target.value && e.target.value !== current) onActualizar(data.id, 'hora_ingreso', e.target.value, data.hora_ingreso)
-              }} />
-          ) : (
-            <span className={`font-black text-base tabular-nums leading-tight ${esFeriado ? 'text-teal-600 dark:text-teal-300' : esVacaciones ? 'text-cyan-600 dark:text-cyan-300' : esDescansoMedico ? 'text-fuchsia-600 dark:text-fuchsia-300' : esInasistencia ? 'text-orange-500 dark:text-orange-300' : isPuntual ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
-              {(esInasistencia || esDescansoMedico || esVacaciones || esFeriado) ? '—' : horaEnPais(data.hora_ingreso, data.pais)}
-            </span>
-          )}
-          {esOtroPais && !esInasistencia && !esDescansoMedico && !esVacaciones && !esFeriado && (
-            <span className="mt-0.5 flex flex-col items-center gap-[1px] leading-none">
-              <span className="flex items-center gap-1 text-[8px] font-black text-slate-400">
-                <CountryFlag code={data.pais} size={10} /> local
-              </span>
-              {/* Equivalencia en hora de Perú para ver la diferencia de un vistazo */}
-              <span className="flex items-center gap-1 text-[8px] font-black text-slate-400 tabular-nums">
-                <CountryFlag code={DEFAULT_COUNTRY} size={10} /> {horaEnPais(data.hora_ingreso, DEFAULT_COUNTRY)}
-              </span>
-            </span>
-          )}
-        </div>
+      {/* Empresa */}
+      <div role="cell" className="hidden lg:flex items-center gap-1.5 text-[13px] font-semibold text-slate-600 dark:text-slate-300 min-w-0">
+        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: EMPRESA_DOT[data.empresa] ?? '#94A3B8' }} />
+        <span className="truncate">{data.empresa || '—'}</span>
+      </div>
 
-        {/* Salida tile */}
-        <div className="hidden sm:flex flex-col items-center px-2.5 py-1.5 rounded-xl border bg-white/60 dark:bg-slate-950/40 dark:border-slate-800 min-w-[58px]"
-          style={{ borderColor: 'rgba(226,232,240,0.9)' }}>
-          <span className="text-[8px] font-black text-slate-400 uppercase tracking-wider">Salida</span>
-          {puedeEditarRegistro ? (
-            <div className="flex items-center gap-1">
-              <input type="time" defaultValue={data.hora_salida ? format(new Date(data.hora_salida), 'HH:mm') : ''}
-                className="bg-transparent border-b border-blue-500 text-xs font-bold text-slate-600 dark:text-slate-300 outline-none w-14 text-center"
-                onBlur={e => { const c = data.hora_salida ? format(new Date(data.hora_salida), 'HH:mm') : ''; if (e.target.value && e.target.value !== c) onActualizar(data.id, 'hora_salida', e.target.value, data.hora_salida || data.hora_ingreso) }} />
-              {data.hora_salida && <button onClick={() => onActualizar(data.id, 'hora_salida', null, data.hora_ingreso)} className="text-red-400 hover:text-red-600"><X size={10} /></button>}
-            </div>
-          ) : data.hora_salida ? (
-            <span className="font-black text-base text-slate-700 dark:text-slate-300 tabular-nums leading-tight">{horaEnPais(data.hora_salida, data.pais)}</span>
-          ) : (
-            <span className="text-[10px] font-bold text-slate-400 tabular-nums">--:--</span>
-          )}
-          {esOtroPais && data.hora_salida && (
-            <span className="mt-0.5 flex flex-col items-center gap-[1px] leading-none">
-              <span className="flex items-center gap-1 text-[8px] font-black text-slate-400">
-                <CountryFlag code={data.pais} size={10} /> local
-              </span>
-              <span className="flex items-center gap-1 text-[8px] font-black text-slate-400 tabular-nums">
-                <CountryFlag code={DEFAULT_COUNTRY} size={10} /> {horaEnPais(data.hora_salida, DEFAULT_COUNTRY)}
-              </span>
-            </span>
-          )}
-        </div>
+      {/* Origen */}
+      <div role="cell" className="hidden lg:flex flex-wrap items-center gap-1.5 min-w-0">
+        {esPresencia ? (
+          <>
+            <span className={`${pill} ${origen.cls}`}><OIcon size={13} style={{ color: origenDe(data.notas) === 'huella' || origenDe(data.notas) === 'oficina' ? undefined : origen.color }} />{origen.label}</span>
+            {manual && <span className={`${pill} text-blue-700 bg-blue-50 dark:text-blue-300 dark:bg-blue-500/15`} title="Registrado a mano por RRHH"><UserPlus size={13} />Manual</span>}
+            {esOffline && <span className={`${pill} text-violet-700 bg-violet-50 dark:text-violet-300 dark:bg-violet-500/15`} title="Se marcó sin conexión y se subió después">Sin conexión</span>}
+            {esOtroPais && <span className={`${pill} text-slate-600 bg-slate-100 dark:text-slate-300 dark:bg-slate-800`}><CountryFlag code={data.pais} size={12} />{countryOf(data.pais).name}</span>}
+          </>
+        ) : <span className="text-sm text-slate-400">—</span>}
+      </div>
 
-        {/* Duración tile */}
-        {horas !== '—' && (
-          <div className="hidden md:flex flex-col items-center px-2.5 py-1.5 rounded-xl bg-blue-50 border border-blue-100 dark:bg-blue-500/10 dark:border-blue-500/20 min-w-[58px]">
-            <span className="text-[8px] font-black text-blue-500 uppercase tracking-wider">Total</span>
-            <span className="text-sm font-black text-blue-600 dark:text-blue-300 tabular-nums leading-tight">{horas}</span>
-          </div>
+      {/* Estado */}
+      <div role="cell" className="hidden lg:block">
+        {puedeEditarRegistro && esPresencia ? (
+          <button onClick={() => onCambiarEstado(data.id, data.estado_ingreso)} title="Cambiar entre puntual y tardanza"
+            className={`${pill} ${estadoUi.cls} ring-1 ring-slate-300 dark:ring-slate-600 hover:ring-blue-400`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${estadoUi.dot}`} />{estadoUi.label} ⇄
+          </button>
+        ) : (
+          <span className={`${pill} ${estadoUi.cls}`}><span className={`w-1.5 h-1.5 rounded-full ${estadoUi.dot}`} />{estadoUi.label}</span>
         )}
-
-        <div className="flex items-center gap-1">
-          {!esInasistencia && nota.tieneNota && (
-            <>
-              <button onClick={() => onAbrirNota({ nombre: data.nombres_completos, nota: nota.textoLimpio, hora: format(new Date(data.hora_ingreso), 'HH:mm'), tipoObra: nota.tipoMarcacion, estadoIngreso: data.estado_ingreso })}
-                className={`p-1.5 rounded-full border transition-all hover:scale-110 ${nota.tipoMarcacion === 'ingreso_obra' ? 'bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-500/10 dark:border-blue-500/30' : nota.tipoMarcacion === 'externo' ? 'bg-purple-50 text-purple-600 border-purple-200 dark:bg-purple-500/10 dark:border-purple-500/30' : nota.tipoMarcacion === 'nocturno' ? 'bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-500/10 dark:border-amber-500/30' : 'bg-slate-50 text-slate-500 border-slate-200 dark:bg-slate-500/10 dark:border-slate-500/30'}`}
-                title={tone.label}>
-                <NIcon size={12} />
-              </button>
-              {puedeEditarRegistro && (
-                <button onClick={() => onBorrarNota(data.id)} className="p-1.5 rounded-full border border-red-200 dark:border-red-500/30 text-red-400 hover:bg-red-50 hover:scale-110 transition-all">
-                  <Trash2 size={11} />
-                </button>
-              )}
-            </>
-          )}
-          {puedeEditarRegistro && (
-            <button onClick={() => onBorrarRegistro(data.id, data.nombres_completos)}
-              className="p-1.5 rounded-full border border-red-300 dark:border-red-500/40 bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-100 hover:scale-110 transition-all ml-0.5">
-              <X size={12} />
-            </button>
-          )}
-          {modoEdicion && (
-            <button
-              onClick={() => onDarDeBaja(data.dni, data.nombres_completos, data.area)}
-              className="px-2 py-1 rounded-full border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 text-[8px] font-black text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-500/20 transition-all ml-0.5"
-              title="Dar de baja trabajador"
-            >
-              BAJA
-            </button>
-          )}
-        </div>
       </div>
-    </motion.div>
+
+      {/* Entrada (en pantallas angostas también muestra la salida) */}
+      <div role="cell" className="shrink-0 text-right lg:text-left">
+        {puedeEditarRegistro ? (
+          <input type="time" aria-label="Hora de entrada" className={inputHora}
+            defaultValue={esPresencia ? horaInput(data.hora_ingreso) : ''}
+            onBlur={e => { const c = esPresencia ? horaInput(data.hora_ingreso) : ''; if (e.target.value && e.target.value !== c) onActualizar(data.id, 'hora_ingreso', e.target.value, data.hora_ingreso) }} />
+        ) : esPresencia ? (
+          <p className={`text-sm font-bold tabular-nums ${colorEntrada}`}>{horaIngreso}</p>
+        ) : (
+          <span className={`lg:hidden ${pill} ${estadoUi.cls}`}>{estadoUi.label}</span>
+        )}
+        {!esPresencia && !puedeEditarRegistro && <span className="hidden lg:inline text-sm text-slate-400">—</span>}
+        {subEntrada && <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums hidden lg:block">{subEntrada}</p>}
+        {esPresencia && !puedeEditarRegistro && (
+          <p className={`lg:hidden text-xs tabular-nums ${sinSalida ? (esHoy ? 'text-slate-500 dark:text-slate-400' : 'text-amber-700 dark:text-amber-400') : 'text-slate-600 dark:text-slate-300'}`}>
+            {horaSalida ?? (esHoy ? 'sin salida' : 'Sin salida')}
+          </p>
+        )}
+      </div>
+
+      {/* Salida */}
+      <div role="cell" className="hidden lg:block">
+        {puedeEditarRegistro && esPresencia ? (
+          <div className="flex items-center gap-1">
+            <input type="time" aria-label="Hora de salida" className={inputHora} defaultValue={horaInput(data.hora_salida)}
+              onBlur={e => { const c = horaInput(data.hora_salida); if (e.target.value && e.target.value !== c) onActualizar(data.id, 'hora_salida', e.target.value, data.hora_salida || data.hora_ingreso) }} />
+            {data.hora_salida && <button onClick={() => onActualizar(data.id, 'hora_salida', null, data.hora_ingreso)} aria-label="Quitar salida" className="text-red-500 hover:text-red-700"><X size={14} /></button>}
+          </div>
+        ) : horaSalida ? (
+          <p className="text-sm font-bold tabular-nums text-slate-800 dark:text-slate-100">{horaSalida}</p>
+        ) : sinSalida ? (
+          <p className={`text-sm ${esHoy ? 'text-slate-500 dark:text-slate-400' : 'text-amber-700 dark:text-amber-400 font-semibold'}`}>{textoSinSalida}</p>
+        ) : <span className="text-sm text-slate-400">—</span>}
+      </div>
+
+      {/* Jornada */}
+      <div role="cell" className="hidden lg:block text-sm font-semibold tabular-nums text-slate-600 dark:text-slate-300">{horas}</div>
+
+      {/* Acciones */}
+      <div role="cell" className="flex items-center justify-end gap-1 shrink-0">
+        {nota.tieneNota && !esInasistencia && !esSinMarca && (
+          <button onClick={verNota} title={`Ver nota · ${getMarkerTone(nota.tipoMarcacion).label}`} aria-label="Ver nota"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-slate-800 transition-colors">
+            <MessageSquareText size={16} />
+          </button>
+        )}
+        {puedeEditarRegistro && nota.tieneNota && !esInasistencia && (
+          <button onClick={() => onBorrarNota(data.id)} title="Borrar nota" aria-label="Borrar nota"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-red-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10"><Trash2 size={15} /></button>
+        )}
+        {puedeEditarRegistro && (
+          <button onClick={() => onBorrarRegistro(data.id, data.nombres_completos)} title="Eliminar registro" aria-label="Eliminar registro"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-red-600 bg-red-50 hover:bg-red-100 dark:bg-red-500/10 dark:text-red-400"><X size={15} /></button>
+        )}
+        {modoEdicion && !esSinMarca && (
+          <button onClick={() => onDarDeBaja(data.dni, data.nombres_completos, data.area)} title="Dar de baja trabajador"
+            className="h-8 px-2 rounded-lg border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-100">Baja</button>
+        )}
+      </div>
+    </div>
   )
 }

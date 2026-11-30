@@ -28,6 +28,14 @@ Next.js 16 / React 19 / Tailwind v4 / framer-motion / anime.js, desplegado en Ve
 
 ## Panel RRHH
 
+- **Inicio (`app/page.tsx`), rediseño dic 2026** (lienzo, sección «Panel RRHH: rediseño»):
+  - Cabecera sin logo (ya está en la barra): «Asistencia», fecha con flechas y calendario, «Ver rango», modo claro/oscuro y reloj con el momento del día.
+  - `KpiBand`: «X de N marcaron» por **persona** (su primer ingreso decide puntual/tarde; N = `perfilesActivos`), Puntuales, Tardanzas (mediana), Con salida y, hoy, **Sin marcar** (`sinMarcarRows`, filas sintéticas `_sinMarca`, sin edición) o, días pasados, Faltas. En celular, una sola tarjeta con 4 números.
+  - Pestañas por estado con cantidades (`tabsEstado`) + Lista/Mapa; debajo buscador («Buscar en la lista»), `FiltroSelect` Área y Empresa, Exportar.
+  - Lista = tabla (`FotocheckRow`, `filaGrid(modoEdicion)`: en modo edición columnas más anchas). Debajo de `lg` es una fila compacta. Nombres y áreas con `nombrePropio` (solo visual). Origen con `origenDe(notas)` + `ORIGEN_UI`; estado con `ESTADO_UI`.
+  - Columna derecha (≥1400 px, solo en Lista): «Cómo marcaron» y Cumpleaños compacto.
+  - Mapa: ancho completo + `MapaLista` (Oficina / En campo / Sin ubicación). Pines `PinPersona` (borde del color del tipo), grupos «+n» si caen a ~10 m, `TarjetaMapa` al elegir (Cómo llegar, Ver registro), tipos como filtros (`tiposOcultos`). Inclinación 45°, `encuadrarMapa()` al cargar. En celular el mapa necesita alto fijo (`w-full lg:flex-1`, no `flex-1`).
+  - El modo edición sigue con el atajo de teclado EDITAR.
 - `app/vacaciones/page.tsx`: las solicitudes **pendientes** se muestran siempre (aunque sean de otro año) y no las corta el límite de 12.
 - La barra izquierda real es `components/AdminSidebarShell.tsx` (abre ventanas del inicio con eventos `ruag-open-<x>` o `/?open=<x>`). El bloque de botones dentro del `<aside>` de `app/page.tsx` está apagado (`{false && …}`).
 - **Asistencia manual** (`ModalAsistenciaManual` en `app/page.tsx`, lógica en `utils/manual.ts`, prueba `node scripts/manual-check.mjs`): segundo ítem de la barra, para quien no pudo marcar (sin celular, olvido, falla del equipo).
