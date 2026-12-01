@@ -21,6 +21,7 @@ import { Toaster, toast } from 'sonner'
 import LottiePlayer from '@/components/LottiePlayer'
 import CalendarPicker from '@/components/CalendarPicker'
 import { countryOf, timezoneOf, DEFAULT_COUNTRY, localDateKey, formatHourInCountry } from '@/utils/countries'
+import { getInitials, nombrePropio } from '@/utils/texto'
 import { type TipoManual, MOTIVOS_MANUAL, isoLocal, estadoManual, saleAlDiaSiguiente, jornadaMin, jornadaTexto, notaManual, notaSalidaManual, esManual } from '@/utils/manual'
 import CountryFlag from '@/components/CountryFlag'
 import MapGL, {
@@ -309,21 +310,6 @@ function getTimeMeta(tod: TimeOfDay) {
   return map[tod]
 }
 
-const PARTICULAS = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'e', 'da', 'van', 'von'])
-
-function getInitials(name: string) {
-  if (!name) return '??'
-  const w = name.trim().split(' ').filter(p => p && !PARTICULAS.has(p.toLowerCase()))
-  if (!w.length) return '??'
-  return w.length === 1 ? w[0].substring(0, 2).toUpperCase() : (w[0][0] + w[1][0]).toUpperCase()
-}
-
-/** «MARÍA DE LOS ÁNGELES» → «María de los Ángeles». Solo para mostrar: en la base queda igual. */
-function nombrePropio(nombre?: string | null) {
-  const cap = (w: string) => w.replace(/(^|[-/])([a-zà-ÿ])/g, (_m, d: string, c: string) => d + c.toUpperCase())
-  return String(nombre ?? '').toLowerCase().split(/\s+/).filter(Boolean)
-    .map((w, i) => (i > 0 && PARTICULAS.has(w) ? w : cap(w))).join(' ')
-}
 
 type OrigenKey = 'huella' | 'oficina' | 'obra' | 'externo' | 'nocturno' | 'remoto' | 'nota'
 
@@ -762,7 +748,11 @@ export default function AdminDashboard() {
     window.addEventListener('ruag-open-feriado', openFeriado)
     window.addEventListener('ruag-open-manual', openManual)
 
-    const open = new URLSearchParams(window.location.search).get('open')
+    const params = new URLSearchParams(window.location.search)
+    // Enlace desde Analítica: /?fecha=2026-11-30 abre ese día
+    const fecha = params.get('fecha')
+    if (fecha && /^\d{4}-\d{2}-\d{2}$/.test(fecha)) { const [y, m, d] = fecha.split('-').map(Number); setFechaActual(new Date(y, m - 1, d)) }
+    const open = params.get('open')
     if (open === 'excel') openExcel()
     if (open === 'feriado') openFeriado()
     if (open === 'manual') openManual()
