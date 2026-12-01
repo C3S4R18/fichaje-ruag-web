@@ -2,7 +2,7 @@
 
 import ExcelJS from 'exceljs'
 import { toPng } from 'html-to-image'
-import { AnimatePresence, MotionConfig, animate, motion, useReducedMotion } from 'framer-motion'
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'framer-motion'
 import { format } from 'date-fns'
 import { es } from 'date-fns/locale'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -16,6 +16,7 @@ import { supabase } from '@/utils/supabase/client'
 import { getLimaDateKey, loadAttendanceRangeDataset, type AsistenciaRecord } from '@/utils/attendance'
 import { timezoneOf } from '@/utils/countries'
 import { getInitials, nombrePropio } from '@/utils/texto'
+import { EASE, Iniciales, Numero, useAncho } from '@/components/animado'
 import {
   LIMITE, agruparPorSemana, calcularAnalitica, cuartil, diaSemana, diasEntre, histogramaLlegadas, horaTexto, jornadaCorta,
   mediana, periodoAnterior, rangoPreset, sumarDias, tramosJornada, type Analitica, type Dia, type Estado, type Origen,
@@ -24,7 +25,6 @@ import {
 
 // Colores de estado (mismos que el inicio)
 const C = { p: '#10B981', t: '#EF4444', f: '#F97316' }
-const EASE = [0.23, 1, 0.32, 1] as const
 const CARD = 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[20px] shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
 const BTN = 'h-10 px-3.5 shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors'
 const ICON_BTN = 'h-10 w-10 shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors'
@@ -53,33 +53,6 @@ function rangoTexto(desde: string, hasta: string) {
   return `${format(a, mismoAnio ? 'd MMM' : 'd MMM yyyy', { locale: es })} – ${format(b, 'd MMM yyyy', { locale: es })}`.replace(/\./g, '')
 }
 const num = (n: number) => n.toLocaleString('es-PE')
-
-/** Ancho real del contenedor, para dibujar las gráficas en píxeles (el texto no se deforma). */
-function useAncho<T extends HTMLElement>() {
-  const ref = useRef<T>(null)
-  const [ancho, setAncho] = useState(0)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const ro = new ResizeObserver(([e]) => { if (e.contentRect.width > 0) setAncho(Math.floor(e.contentRect.width)) })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-  return [ref, ancho] as const
-}
-
-/** Número que sube hasta su valor (no se mueve con «reducir movimiento»). */
-function Numero({ valor, formato = (n: number) => num(Math.round(n)) }: { valor: number; formato?: (n: number) => string }) {
-  const quieto = useReducedMotion()
-  const [v, setV] = useState(quieto ? valor : 0)
-  const previo = useRef(quieto ? valor : 0)
-  useEffect(() => {
-    if (quieto) { setV(valor); previo.current = valor; return }
-    const c = animate(previo.current, valor, { duration: 0.5, ease: EASE, onUpdate: x => { previo.current = x; setV(x) } })
-    return () => c.stop()
-  }, [valor, quieto])
-  return <>{formato(v)}</>
-}
 
 function Spark({ valores, color }: { valores: number[]; color: string }) {
   const quieto = useReducedMotion()
@@ -474,13 +447,6 @@ function Jornadas({ minutos }: { minutos: number[] }) {
 type Orden = 'nombre' | 'pct' | 't' | 'llegada' | 'f' | 'jornada' | 'sinSalida'
 type FiltroP = 'todos' | 'tarde5' | 'faltas' | 'salida'
 const olvidaSalida = (p: Persona) => p.sinSalida >= 3 && p.sinSalida * 2 >= p.presencias
-const AV_COLORES = [['#DBEAFE', '#1D4ED8'], ['#FCE7F3', '#BE185D'], ['#DCFCE7', '#15803D'], ['#FEF3C7', '#B45309'], ['#EDE9FE', '#6D28D9'], ['#E0F2FE', '#0369A1'], ['#FFE4E6', '#BE123C']]
-
-function Iniciales({ nombre, dni }: { nombre: string; dni: string }) {
-  const [bg, fg] = AV_COLORES[Number(dni.replace(/\D/g, '').slice(-3) || 0) % AV_COLORES.length]
-  return <span className="w-[34px] h-[34px] rounded-full shrink-0 flex items-center justify-center text-[12px] font-bold" style={{ background: bg, color: fg }}>{getInitials(nombre)}</span>
-}
-
 function Tira({ persona, fechas }: { persona: Persona; fechas: string[] }) {
   const color: Record<Estado, string> = { P: C.p, T: C.t, F: C.f }
   const texto: Record<Estado, string> = { P: 'a tiempo', T: 'tarde', F: 'falta' }
@@ -557,7 +523,7 @@ function TablaPersonas({ personas, fechas }: { personas: Persona[]; fechas: stri
               <tbody>
                 {visibles.map(p => (
                   <tr key={p.dni} className="border-b border-slate-100 dark:border-slate-800/70 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                    <td className="px-3.5 py-2.5 max-w-[300px]"><div className="flex items-center gap-2.5 min-w-0"><Iniciales nombre={p.nombre} dni={p.dni} /><div className="min-w-0"><p className="text-sm font-semibold text-slate-900 dark:text-white truncate" title={nombrePropio(p.nombre)}>{nombrePropio(p.nombre)}</p><p className="text-xs text-slate-500 dark:text-slate-400 truncate">{nombrePropio(p.area)} · {p.dni}</p></div></div></td>
+                    <td className="px-3.5 py-2.5 max-w-[300px]"><div className="flex items-center gap-2.5 min-w-0"><Iniciales texto={getInitials(p.nombre)} dni={p.dni} /><div className="min-w-0"><p className="text-sm font-semibold text-slate-900 dark:text-white truncate" title={nombrePropio(p.nombre)}>{nombrePropio(p.nombre)}</p><p className="text-xs text-slate-500 dark:text-slate-400 truncate">{nombrePropio(p.area)} · {p.dni}</p></div></div></td>
                     <td className="px-3.5 py-2.5 min-w-[150px]"><Tira persona={p} fechas={fechas} /></td>
                     <td className="px-3.5 py-2.5"><div className="flex items-center gap-2"><div className="w-16 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"><div className="h-full bg-emerald-500" style={{ width: `${p.pct ?? 0}%` }} /></div><span className={`font-bold tabular-nums ${p.pct != null && p.pct < 50 ? 'text-red-700 dark:text-red-400' : 'text-slate-900 dark:text-white'}`}>{p.pct == null ? '—' : `${p.pct} %`}</span></div></td>
                     <td className="px-3.5 py-2.5 font-bold tabular-nums">{p.t ? <span className="text-red-700 dark:text-red-400">{p.t}</span> : <span className="text-slate-400 font-medium">0</span>}</td>
@@ -574,7 +540,7 @@ function TablaPersonas({ personas, fechas }: { personas: Persona[]; fechas: stri
             {visibles.map(p => (
               <div key={p.dni} className="px-4 py-3 border-b border-slate-100 dark:border-slate-800/70 flex flex-col gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <Iniciales nombre={p.nombre} dni={p.dni} />
+                  <Iniciales texto={getInitials(p.nombre)} dni={p.dni} />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">{nombrePropio(p.nombre)}</p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{nombrePropio(p.area)}{p.t ? <> · <span className="text-red-700 dark:text-red-400">{p.t} tarde</span></> : null}{p.f ? <> · <span className="text-orange-700 dark:text-orange-400">{p.f} falta{p.f > 1 ? 's' : ''}</span></> : null}</p>

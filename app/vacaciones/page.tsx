@@ -3,18 +3,26 @@
 import * as XLSX from 'xlsx-js-style'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { differenceInCalendarDays, format } from 'date-fns'
 import { es } from 'date-fns/locale'
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import {
+  AlertTriangle,
   Archive,
-  ArrowLeft,
-  CheckCircle2,
+  CalendarDays,
+  CalendarPlus,
+  Check,
+  ChevronDown,
+  Clock,
   Download,
+  Filter,
   Loader2,
+  Moon,
   Pencil,
   RefreshCw,
   Search,
+  Sun,
   Trash2,
   UserPlus,
   X,
@@ -23,6 +31,10 @@ import {
 import { Toaster, toast } from 'sonner'
 
 import { supabase } from '@/utils/supabase/client'
+import { loadHolidayKeys } from '@/utils/attendance'
+import { diaSemana, diasEntre, sumarDias } from '@/utils/analitica'
+import { PARTICULAS, getInitials, nombrePropio } from '@/utils/texto'
+import { EASE, Iniciales, Numero, useAncho } from '@/components/animado'
 
 type Balance = {
   id: string
@@ -121,6 +133,8 @@ const months: MonthCol[] = [
   { key: 'gozados_dic', label: 'DIC', monthIndex: 11 },
 ]
 
+const MESES_LARGO = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Setiembre', 'Octubre', 'Noviembre', 'Diciembre']
+
 const preferredAreaOrder = [
   'AREA DE GERENCIA',
   'AREA DE PRESUPUESTO',
@@ -187,7 +201,6 @@ function areaSortValue(value: string | null) {
 }
 
 const asDate = (value: string) => new Date(value.includes('T') ? value : `${value}T12:00:00Z`)
-const shortDate = (value: string | null) => (value ? format(asDate(value), 'dd/MM/yy', { locale: es }) : '--')
 const longDate = (value: string) => format(asDate(value), 'dd MMM yyyy', { locale: es })
 const dateTime = (value: string) => format(asDate(value), 'dd MMM yyyy - HH:mm', { locale: es })
 const inputDate = (value: Date) => format(value, 'yyyy-MM-dd')
@@ -608,6 +621,157 @@ function DeleteRequestModal({
   )
 }
 
+// ─── Piezas de la vista nueva (dic 2026) ───────────────────────────────────────
+
+const CARD = 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[20px] shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
+const BTN = 'h-10 px-3.5 shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50'
+const ICON_BTN = 'h-10 w-10 shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors'
+const ACCION = 'h-[30px] w-[30px] rounded-[9px] border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 inline-flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors'
+const MES_LETRA = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D']
+
+const sinPunto = (s: string) => s.replace(/\./g, '')
+function rangoCorto(inicio: string, fin: string) {
+  const a = asDate(inicio), b = asDate(fin), anio = new Date().getFullYear()
+  const fa = sinPunto(format(a, a.getUTCFullYear() !== b.getUTCFullYear() ? 'd MMM yyyy' : 'd MMM', { locale: es }))
+  const fb = sinPunto(format(b, b.getUTCFullYear() !== anio ? 'd MMM yyyy' : 'd MMM', { locale: es }))
+  return inicio === fin ? fb : `${fa} – ${fb}`
+}
+function haceTexto(iso: string) {
+  const d = differenceInCalendarDays(new Date(), asDate(iso))
+  return d <= 0 ? 'hoy' : d === 1 ? 'hace 1 día' : `hace ${d} días`
+}
+const recortar = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
+/** «Jorge Luis Quispe Huamán» → «Jorge Quispe» (nombre y primer apellido). */
+function nombreCorto(nombre: string) {
+  const w = nombrePropio(nombre).split(' ').filter((p) => !PARTICULAS.has(p.toLowerCase()))
+  if (w.length >= 4) return `${w[0]} ${w[2]}`
+  if (w.length === 3) return `${w[0]} ${w[1]}`
+  return w.join(' ')
+}
+
+function Kpi({ label, children, sub, derecha, tono, onClick }: { label: string; children: React.ReactNode; sub: string; derecha?: React.ReactNode; tono?: 'ambar'; onClick?: () => void }) {
+  const Tag = onClick ? 'button' : 'div'
+  return (
+    <Tag onClick={onClick} className={`${CARD} text-left px-4 sm:px-[18px] py-4 flex flex-col gap-1 min-w-0 ${tono === 'ambar' ? 'border-amber-300 dark:border-amber-500/40 bg-gradient-to-b from-amber-50 to-white dark:from-amber-500/10 dark:to-slate-900' : ''} ${onClick ? 'hover:shadow-md transition-shadow' : ''}`}>
+      <div className="flex items-center justify-between gap-2 min-h-[24px]"><p className={`text-xs font-semibold ${tono === 'ambar' ? 'text-amber-800 dark:text-amber-300' : 'text-slate-500 dark:text-slate-400'}`}>{label}</p>{derecha}</div>
+      <div className="text-[28px] font-extrabold tracking-tight tabular-nums leading-tight text-slate-900 dark:text-white">{children}</div>
+      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{sub}</p>
+    </Tag>
+  )
+}
+
+type Salida = { id: string; dni: string; nombre: string; area: string; inicio: string; fin: string; estado: string }
+
+/** Calendario de las próximas semanas: aprobadas en azul, por aprobar punteadas. */
+function QuienSale({ salidas, feriados, hoy }: { salidas: Salida[]; feriados: Set<string>; hoy: string }) {
+  const [ref, w] = useAncho<HTMLDivElement>()
+  const compacto = w > 0 && w < 560
+  const dias = compacto ? 21 : 42
+  const lunes = sumarDias(hoy, 1 - diaSemana(hoy))
+  const ultimo = sumarDias(lunes, dias - 1)
+  const filas = salidas.filter((s) => s.fin >= lunes && s.inicio <= ultimo).sort((a, b) => a.inicio.localeCompare(b.inicio)).slice(0, 12)
+  const lab = compacto ? 0 : 150
+  const cw = Math.max(0, (w - lab) / dias)
+  const rh = compacto ? 36 : 42
+  const h = 30 + rh * Math.max(1, filas.length)
+  const idx = (k: string) => diasEntre(lunes, k) - 1
+  return (
+    <div ref={ref} className="w-full">
+      {!filas.length ? (
+        <div className="flex flex-col items-center gap-2 text-center py-10 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">
+          <span className="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center"><CalendarDays size={22} /></span>
+          <p className="font-bold text-slate-900 dark:text-white">Nadie sale en las próximas semanas</p>
+          <p className="text-[13px] text-slate-500 dark:text-slate-400">Las vacaciones aprobadas y por aprobar aparecen aquí.</p>
+        </div>
+      ) : w > 0 && (
+        <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label="Quién sale en las próximas semanas">
+          {Array.from({ length: dias }, (_, k) => {
+            const d = sumarDias(lunes, k), x = lab + k * cw, dow = diaSemana(d)
+            return (
+              <g key={d}>
+                {dow >= 6 && <rect x={x} y={22} width={cw} height={h - 22} className="fill-slate-100 dark:fill-slate-800/60" />}
+                {feriados.has(d) && <><rect x={x} y={22} width={cw} height={h - 22} fill="#14B8A6" opacity={0.16}><title>Feriado</title></rect><text x={x + cw / 2} y={h - 4} fontSize={9} textAnchor="middle" className="fill-teal-700 dark:fill-teal-300">fer.</text></>}
+                {dow === 1 && <><line x1={x} x2={x} y1={18} y2={h} className="stroke-slate-100 dark:stroke-slate-800" /><text x={x + 3} y={13} fontSize={11} className="fill-slate-500 dark:fill-slate-400">{sinPunto(format(asDate(d), 'd MMM', { locale: es }))}</text></>}
+              </g>
+            )
+          })}
+          {filas.map((s, i) => {
+            const y = 26 + i * rh
+            const x0 = lab + Math.max(0, idx(s.inicio)) * cw, x1 = lab + Math.min(dias, idx(s.fin) + 1) * cw
+            const ancho = Math.max(4, x1 - x0 - 2), largo = requestedDays(s.inicio, s.fin)
+            const aprobada = s.estado === 'aprobada'
+            const texto = compacto ? `${nombreCorto(s.nombre)} · ${largo} d` : `${largo} d`
+            const adentro = ancho > texto.length * 6.5 + 14
+            const tx = adentro ? x0 + 9 : Math.min(x0 + ancho + 6, w - texto.length * 6.5)
+            return (
+              <g key={s.id}>
+                {!compacto && <><text x={0} y={y + rh / 2 + 1} fontSize={12.5} fontWeight={600} className="fill-slate-900 dark:fill-white">{recortar(nombreCorto(s.nombre), 20)}</text><text x={0} y={y + rh / 2 + 15} fontSize={10.5} className="fill-slate-500 dark:fill-slate-400">{nombrePropio(s.area).replace(/^Area (de )?/i, '')}</text></>}
+                <motion.rect x={x0 + 1} y={y + (rh - 22) / 2} width={ancho} height={22} rx={6}
+                  fill={aprobada ? '#2563EB' : 'rgba(245,158,11,0.22)'} stroke={aprobada ? undefined : '#F59E0B'} strokeWidth={aprobada ? 0 : 1.5} strokeDasharray={aprobada ? undefined : '4 3'}
+                  style={{ transformBox: 'fill-box', originX: 0 }} initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.5, ease: EASE, delay: 0.05 + i * 0.05 }}>
+                  <title>{`${nombrePropio(s.nombre)}: ${rangoCorto(s.inicio, s.fin)} (${largo} días) · ${aprobada ? 'aprobada' : 'por aprobar'}`}</title>
+                </motion.rect>
+                <motion.text x={tx} y={y + rh / 2 + 4} fontSize={11} fontWeight={700} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.3 + i * 0.05 }}
+                  className={adentro ? (aprobada ? 'fill-white' : 'fill-amber-700 dark:fill-amber-300') : 'fill-slate-600 dark:fill-slate-300'}>{texto}</motion.text>
+              </g>
+            )
+          })}
+          {idx(hoy) >= 0 && (() => {
+            const hx = lab + idx(hoy) * cw + cw / 2
+            return <g><line x1={hx} x2={hx} y1={18} y2={h} stroke="#EF4444" strokeWidth={2} /><rect x={hx - 16} y={0} width={32} height={16} rx={5} fill="#EF4444" /><text x={hx} y={12} fontSize={10} fontWeight={700} fill="#fff" textAnchor="middle">Hoy</text></g>
+          })()}
+        </svg>
+      )}
+      {salidas.filter((s) => s.fin >= lunes && s.inicio <= ultimo).length > filas.length && <p className="mt-2 text-xs text-slate-500">y {salidas.filter((s) => s.fin >= lunes && s.inicio <= ultimo).length - filas.length} más</p>}
+    </div>
+  )
+}
+
+function TarjetaSolicitud({ item, saldo, cruce, resolviendo, onAprobar, onRechazar, onEditar, onEliminar }: {
+  item: RequestRow; saldo: number | null; cruce: string | null; resolviendo: boolean
+  onAprobar: () => void; onRechazar: () => void; onEditar: () => void; onEliminar: () => void
+}) {
+  const pendiente = item.estado === 'solicitada'
+  const queda = saldo == null ? null : saldo - num(item.dias_solicitados)
+  const estado = item.estado === 'aprobada' ? ['Aprobada', 'text-emerald-700 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-500/15']
+    : item.estado === 'cancelada' ? ['Rechazada', 'text-red-700 bg-red-50 dark:text-red-300 dark:bg-red-500/15'] : null
+  return (
+    <motion.div layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 40, transition: { duration: 0.2 } }} transition={{ duration: 0.26, ease: EASE }}
+      className="border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 flex flex-col gap-2.5 bg-white dark:bg-slate-900">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <Iniciales texto={getInitials(item.trabajador_nombre)} dni={item.dni} size={36} />
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">{nombrePropio(item.trabajador_nombre)}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{nombrePropio(item.area || 'Sin área')} · {haceTexto(item.created_at)}</p>
+        </div>
+        <button onClick={onEditar} aria-label="Editar solicitud" className="h-8 w-8 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center"><Pencil size={14} /></button>
+        <button onClick={onEliminar} aria-label="Eliminar solicitud" className="h-8 w-8 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 flex items-center justify-center"><Trash2 size={14} /></button>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[13px] font-semibold text-slate-900 dark:text-white"><CalendarDays size={14} />{rangoCorto(item.fecha_inicio, item.fecha_fin)}</span>
+        <span className="text-sm font-bold tabular-nums text-slate-900 dark:text-white">{item.dias_solicitados} días</span>
+      </div>
+      {pendiente && (
+        <p className="text-[12.5px] text-slate-600 dark:text-slate-300">
+          {queda == null ? <span className="text-slate-500">Sin saldo cargado para este año</span>
+            : queda < 0 ? <span className="font-bold text-red-700 dark:text-red-400">Saldo {saldo} · le faltan {-queda} días</span>
+              : <>Saldo {saldo} <span className="text-slate-400">→</span> <b className="text-slate-900 dark:text-white">quedan {queda}</b></>}
+        </p>
+      )}
+      {item.comentario && <p className="text-[13px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 rounded-xl px-2.5 py-2 line-clamp-2" title={item.comentario}>«{item.comentario}»</p>}
+      {pendiente && cruce && (
+        <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 rounded-[10px] px-2.5 py-2 flex gap-1.5 items-start"><AlertTriangle size={14} className="shrink-0 mt-px" /><span>Se cruza con <b>{cruce}</b> de su área</span></p>
+      )}
+      {pendiente ? (
+        <div className="grid grid-cols-2 gap-2">
+          <button onClick={onAprobar} disabled={resolviendo} className="h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50 transition-colors">{resolviendo ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} Aprobar</button>
+          <button onClick={onRechazar} disabled={resolviendo} className={`${BTN} justify-center text-red-700 dark:text-red-400`}><X size={15} /> Rechazar</button>
+        </div>
+      ) : estado && <span className={`self-start inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-xs font-semibold ${estado[1]}`}><span className="w-1.5 h-1.5 rounded-full bg-current" />{estado[0]}</span>}
+    </motion.div>
+  )
+}
+
 function VacacionesPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -710,11 +874,6 @@ function VacacionesPageContent() {
       })
   ), [balances, activeYear])
   const requestsYear = useMemo(() => requests.filter((row) => overlapsYear(row, activeYear)), [requests, activeYear])
-  // Pendientes siempre visibles (aunque sus fechas caigan en otro año) y nunca recortadas por el límite de 12.
-  const liveRequests = useMemo(() => [
-    ...requests.filter((row) => row.estado === 'solicitada'),
-    ...requestsYear.filter((row) => row.estado !== 'solicitada').slice(0, 12),
-  ], [requests, requestsYear])
   const areaSuggestions = useMemo(() => {
     const extras = Array.from(new Set(balances.map((row) => String(row.area || '').trim().toUpperCase()).filter(Boolean)))
     return Array.from(new Set([...preferredAreaOrder, ...extras])).filter(Boolean)
@@ -758,6 +917,66 @@ function VacacionesPageContent() {
     const pendientesPeriodo = Math.max(rawPrev + renewalCredit, 0)
     return { pendientesPrev, pendientesPeriodo, gozados: visibleGozados, porVencer }
   }, [getMonthView])
+
+  // ─── Vista nueva: resumen, solicitudes, calendario y filtros ──────────────
+  const hoy = todayKey()
+  const [tab, setTab] = useState<'pendientes' | 'recientes'>('pendientes')
+  const [chip, setChip] = useState<'todos' | 'vencen' | 'saldo'>('todos')
+  const [cerrados, setCerrados] = useState<Set<string>>(new Set())
+  const [isDark, setIsDark] = useState(false)
+  const [feriados, setFeriados] = useState<Set<string>>(new Set())
+  const solicitudesRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const dark = localStorage.getItem('ruag_theme') === 'dark'
+    setIsDark(dark)
+    document.documentElement.classList.toggle('dark', dark)
+  }, [])
+  const toggleTheme = () => setIsDark((p) => { const n = !p; document.documentElement.classList.toggle('dark', n); localStorage.setItem('ruag_theme', n ? 'dark' : 'light'); return n })
+  useEffect(() => {
+    const lunes = sumarDias(hoy, 1 - diaSemana(hoy))
+    loadHolidayKeys(lunes, sumarDias(lunes, 41)).then(setFeriados).catch(() => {})
+  }, [hoy])
+
+  const saldoPorDni = useMemo(() => new Map(balancesYear.map((row) => [row.dni, derived(row).pendientesPeriodo])), [balancesYear, derived])
+  const pendientes = useMemo(() => requests.filter((row) => row.estado === 'solicitada'), [requests])
+  const recientes = useMemo(() => requestsYear.filter((row) => row.estado !== 'solicitada').slice(0, 15), [requestsYear])
+  const salidas = useMemo(() => requests.filter((r) => r.estado === 'aprobada' || r.estado === 'solicitada')
+    .map((r) => ({ id: r.id, dni: r.dni, nombre: r.trabajador_nombre, area: r.area || '', inicio: r.fecha_inicio.slice(0, 10), fin: r.fecha_fin.slice(0, 10), estado: r.estado })), [requests])
+  /** Otra persona de la misma área con vacaciones (aprobadas o por aprobar) en esas fechas. */
+  const cruceDe = useCallback((item: RequestRow) => {
+    const otros = requests.filter((o) => o.id !== item.id && o.dni !== item.dni && (o.estado === 'aprobada' || o.estado === 'solicitada')
+      && (o.area || '') === (item.area || '') && o.fecha_inicio <= item.fecha_fin && o.fecha_fin >= item.fecha_inicio)
+    if (!otros.length) return null
+    return `${nombreCorto(otros[0].trabajador_nombre)} (${rangoCorto(otros[0].fecha_inicio, otros[0].fecha_fin)})${otros.length > 1 ? ` y ${otros.length - 1} más` : ''}`
+  }, [requests])
+
+  const resumen = useMemo(() => {
+    const masAntigua = pendientes.reduce<string | null>((m, r) => (!m || r.created_at < m ? r.created_at : m), null)
+    const deVacaciones = requests.filter((r) => r.estado === 'aprobada' && r.fecha_inicio.slice(0, 10) <= hoy && r.fecha_fin.slice(0, 10) >= hoy)
+    const en30 = sumarDias(hoy, 30)
+    const salen = requests.filter((r) => (r.estado === 'aprobada' || r.estado === 'solicitada') && r.fecha_inicio.slice(0, 10) > hoy && r.fecha_inicio.slice(0, 10) <= en30)
+    const porMes = months.map((col) => balancesYear.reduce((s, row) => s + getMonthView(row, col).total, 0))
+    const limite = sumarDias(hoy, 45)
+    let saldo = 0, porVencer = 0, vencen = 0
+    for (const row of balancesYear) {
+      const d = derived(row)
+      saldo += d.pendientesPeriodo
+      if (row.fecha_vencimiento && row.fecha_vencimiento >= hoy && row.fecha_vencimiento <= limite && d.porVencer > 0) { porVencer += d.porVencer; vencen++ }
+    }
+    const gozados = porMes.reduce((s, n) => s + n, 0)
+    return { masAntigua, deVacaciones, salen, salenAprobadas: salen.filter((r) => r.estado === 'aprobada').length, porMes, gozados, mejorMes: porMes.indexOf(Math.max(...porMes)), saldo, porVencer, vencen, limite }
+  }, [pendientes, requests, balancesYear, getMonthView, derived, hoy])
+
+  const vencePronto = useCallback((row: Balance) => Boolean(row.fecha_vencimiento && row.fecha_vencimiento >= hoy && row.fecha_vencimiento <= sumarDias(hoy, 45) && derived(row).porVencer > 0), [derived, hoy])
+  const saldoAlto = useCallback((row: Balance) => derived(row).pendientesPeriodo >= 60, [derived])
+  const gruposControl = useMemo(() => Object.entries(grouped)
+    .map(([g, rows]) => [g, rows.filter((r) => chip === 'todos' || (chip === 'vencen' ? vencePronto(r) : saldoAlto(r)))] as const)
+    .filter(([, rows]) => rows.length), [grouped, chip, vencePronto, saldoAlto])
+  const conteoChips = useMemo(() => ({ vencen: filtered.filter(vencePronto).length, saldo: filtered.filter(saldoAlto).length }), [filtered, vencePronto, saldoAlto])
+  const mesActual = activeYear === currentYear ? new Date().getMonth() : -1
+  const totalFilas = gruposControl.reduce((s, [, rows]) => s + rows.length, 0)
+  const irASolicitudes = () => { setTab('pendientes'); solicitudesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
 
   const exportExcel = useCallback(async () => {
     if (!balancesYear.length) return toast.error('No hay datos para exportar')
@@ -1261,8 +1480,46 @@ function VacacionesPageContent() {
 
   if (!mounted) return <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-950"><Loader2 className="animate-spin text-blue-600" size={28} /></div>
 
+  const anios = Array.from(new Set([currentYear, ...years])).sort((a, b) => b - a)
+  const vuelven = resumen.deVacaciones.map((r) => sinPunto(format(asDate(sumarDias(r.fecha_fin.slice(0, 10), 1)), 'd MMM', { locale: es })))
+  const celdaMes = (row: Balance, col: MonthCol, movil = false) => {
+    const view = getMonthView(row, col)
+    const pendiente = view.requests.some((r) => r.estado === 'solicitada')
+    const alfa = Math.min(1, 0.25 + view.total / 20)
+    const base = movil ? 'h-6 w-full rounded-md text-[11px]' : 'h-[26px] min-w-[26px] px-1.5 rounded-[7px] text-xs'
+    const vacia = movil ? 'bg-slate-100 dark:bg-slate-800 text-transparent' : 'text-slate-300 dark:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'
+    return (
+      <button onClick={() => setDetail(buildMonthDetail(row, col, requestsYear))} aria-label={`${col.label}: ${view.total} días${pendiente ? ', con solicitud por aprobar' : ''}`}
+        className={`${base} font-bold tabular-nums inline-flex items-center justify-center transition-transform hover:scale-110 ${pendiente ? 'border-[1.5px] border-dashed border-amber-500 text-amber-700 dark:text-amber-300' : view.total > 0 ? '' : vacia}`}
+        style={view.total > 0 ? { background: `rgba(37,99,235,${alfa})`, color: alfa > 0.6 ? '#fff' : undefined } : undefined}>
+        {view.total > 0 ? <span className={alfa > 0.6 ? '' : 'text-blue-700 dark:text-blue-100'}>{view.total}</span> : movil && !pendiente ? '0' : '·'}
+      </button>
+    )
+  }
+  const acciones = (row: Balance) => (
+    <>
+      <button onClick={() => openManualRequest(row)} aria-label={`Registrar vacaciones de ${nombrePropio(row.trabajador_nombre)}`} title="Registrar vacaciones" className={`${ACCION} text-blue-600 dark:text-blue-400`}><CalendarPlus size={14} /></button>
+      <button onClick={() => openEditEditor(row)} aria-label={`Editar a ${nombrePropio(row.trabajador_nombre)}`} title="Editar trabajador" className={`${ACCION} text-slate-600 dark:text-slate-300`}><Pencil size={14} /></button>
+      <button onClick={() => setDeleteTarget(row)} aria-label={`Quitar a ${nombrePropio(row.trabajador_nombre)} de la tabla`} title="Eliminar de la tabla" className={`${ACCION} text-red-600 dark:text-red-400`}><Trash2 size={14} /></button>
+    </>
+  )
+  const venceCelda = (row: Balance) => {
+    if (!row.fecha_vencimiento) return <span className="text-slate-400">—</span>
+    const dias = differenceInCalendarDays(asDate(row.fecha_vencimiento), asDate(hoy))
+    return (
+      <span className="inline-flex flex-col items-center gap-0.5">
+        <span className="text-[12.5px] text-slate-600 dark:text-slate-300 whitespace-nowrap">{sinPunto(format(asDate(row.fecha_vencimiento), 'd MMM yy', { locale: es }))}</span>
+        {vencePronto(row) && <span className="h-[19px] px-1.5 rounded-full text-[10.5px] font-semibold text-amber-800 bg-amber-50 dark:text-amber-300 dark:bg-amber-500/15 inline-flex items-center">en {dias} d</span>}
+      </span>
+    )
+  }
+  const chipCls = (on: boolean) => `h-7 px-2.5 rounded-full border text-xs font-semibold whitespace-nowrap transition-colors ${on ? 'bg-slate-900 border-slate-900 text-white dark:bg-white dark:border-white dark:text-slate-900' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'}`
+  const TH = 'px-1.5 py-2.5 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 whitespace-nowrap'
+  const listaSolicitudes = tab === 'pendientes' ? pendientes : recientes
+
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-6 text-slate-900 dark:bg-slate-950 dark:text-white sm:px-6 lg:px-8">
+    <MotionConfig reducedMotion="user">
+    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white transition-colors duration-300">
       <Toaster position="top-center" richColors />
       <MonthModal
         detail={detail}
@@ -1312,158 +1569,269 @@ function VacacionesPageContent() {
         onConfirm={() => void confirmDeleteRequest()}
         deleting={deletingRequest}
       />
-      <div className="mx-auto max-w-[1800px] space-y-6">
-        <header className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
-            <div className="flex items-start gap-4">
-              <Link href="/" className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800"><ArrowLeft size={18} /></Link>
-              <div className="hidden h-11 w-11 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 sm:block">
-                <img src="/ruag-logo.png" alt="RUAG" className="h-full w-full object-cover" />
-              </div>
-              <div>
-                <p className="text-[11px] font-black uppercase tracking-[0.22em] text-blue-500">RUAG</p>
-                <h1 className="text-3xl font-black tracking-tight">Vacaciones {activeYear}</h1>
-                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Vista basada en la hoja anual y preparada para archivo por periodo.</p>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Link href="/vacaciones/historico" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black dark:border-slate-700 dark:bg-slate-900"><Archive size={14} /> HISTORICO</Link>
-              <button onClick={() => void fetchAll()} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black dark:border-slate-700 dark:bg-slate-900"><RefreshCw size={14} /> ACTUALIZAR</button>
-              <button onClick={openNewEditor} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-black text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300"><UserPlus size={14} /> NUEVO TRABAJADOR</button>
-              <button onClick={exportExcel} disabled={exporting || !balancesYear.length} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-black text-white disabled:opacity-50">{exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} EXPORTAR</button>
-            </div>
+
+      <header className="sticky top-0 z-40 bg-slate-50/85 dark:bg-slate-950/85 backdrop-blur-xl border-b border-slate-200/70 dark:border-slate-800/70">
+        <div className="max-w-[1800px] mx-auto px-4 sm:px-6 lg:px-7 py-3 sm:py-4 flex flex-wrap items-center gap-x-4 gap-y-3">
+          <div className="min-w-0 pl-12 lg:pl-0 flex-1 sm:flex-none order-1">
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight flex items-center gap-2">Vacaciones {loading && balances.length > 0 && <Loader2 size={16} className="animate-spin text-slate-400" aria-label="Actualizando" />}</h1>
+            <p className="text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 truncate">Periodo {activeYear} · {balancesYear.length} trabajadores en {Object.keys(groupedAll).length} áreas · <span className="text-emerald-700 dark:text-emerald-400 font-semibold">● en vivo</span></p>
           </div>
-          <div className="mt-5 flex flex-wrap gap-2">
-            {Array.from(new Set([currentYear, ...years])).sort((a, b) => b - a).map((year) => (
-              <button key={year} onClick={() => router.push(year === currentYear ? '/vacaciones' : `/vacaciones?year=${year}`)} className={`rounded-full px-3 py-1.5 text-[11px] font-black tracking-[0.14em] ${year === activeYear ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-200'}`}>{year < (years[0] ?? currentYear) ? `ARCHIVO ${year}` : year}</button>
+          <div className="basis-full h-0 order-3 sm:hidden" aria-hidden="true" />
+          <div role="radiogroup" aria-label="Año" className="order-4 sm:order-2 inline-flex bg-slate-100 dark:bg-slate-800 rounded-xl p-[3px] gap-0.5 overflow-x-auto max-w-full">
+            {anios.map((year) => (
+              <button key={year} role="radio" aria-checked={year === activeYear} onClick={() => router.push(year === currentYear ? '/vacaciones' : `/vacaciones?year=${year}`)}
+                className={`h-[34px] px-3 rounded-[9px] text-[13px] font-semibold whitespace-nowrap transition-colors ${year === activeYear ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-[0_1px_3px_rgba(15,23,42,0.1)]' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}>
+                {year < (years[0] ?? currentYear) ? `Archivo ${year}` : year}
+              </button>
             ))}
           </div>
-        </header>
-        <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_260px]">
-            <div className="relative">
-              <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar por nombre, cargo o DNI..." className="w-full rounded-2xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-4 text-sm font-medium outline-none dark:border-slate-700 dark:bg-slate-950" />
-            </div>
-            <select value={area} onChange={(e) => setArea(e.target.value)} className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-black dark:border-slate-700 dark:bg-slate-950">
-              {areas.map((item) => <option key={item} value={item}>{item === 'TODAS' ? 'Todas las areas' : item}</option>)}
-            </select>
+          <div className="order-5 sm:order-3 ml-auto flex items-center gap-2">
+            <Link href="/vacaciones/historico" className={BTN} aria-label="Histórico"><Archive size={15} /><span className="hidden md:inline">Histórico</span></Link>
+            <button onClick={openNewEditor} className={BTN} aria-label="Nuevo trabajador"><UserPlus size={15} /><span className="hidden md:inline">Nuevo trabajador</span></button>
           </div>
-        </section>
-
-        <section className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
-          <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-              <div>
-                <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-400">Control estilo Excel</p>
-                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Incluye "Vacaciones Pendientes por gozar {activeYear}" y detalle por mes.</p>
-              </div>
-              <span className="rounded-full bg-slate-100 px-3 py-1 text-[11px] font-black text-slate-500 dark:bg-slate-800 dark:text-slate-300">{filtered.length} filas</span>
-            </div>
-            {loading ? (
-              <div className="flex min-h-[420px] items-center justify-center"><Loader2 className="animate-spin text-blue-600" size={26} /></div>
-            ) : !filtered.length ? (
-              <div className="flex min-h-[420px] items-center justify-center px-6 text-center text-sm text-slate-400">No hay saldos de vacaciones para mostrar.</div>
-            ) : (
-              <div className="max-h-[72vh] overflow-y-auto">
-                <table className="w-full table-fixed border-collapse text-[10px] leading-tight">
-                  <colgroup>
-                    <col className="w-[3%]" /><col className="w-[14%]" /><col className="w-[9%]" /><col className="w-[5%]" />
-                    {months.map((col) => <col key={col.key} className="w-[3.4%]" />)}
-                    <col className="w-[5%]" /><col className="w-[6%]" /><col className="w-[7%]" /><col className="w-[5%]" /><col className="w-[8%]" />
-                  </colgroup>
-                  <thead className="sticky top-0 z-10 bg-slate-950 text-white">
-                    <tr>
-                      <th className="px-1.5 py-3">#</th><th className="px-1.5 py-3 text-left">EMPLEADOS</th><th className="px-1.5 py-3 text-left">CARGO</th><th className="px-1.5 py-3">{activeYear - 1}</th>
-                      {months.map((col) => <th key={col.key} className="px-1 py-3">{col.label}</th>)}
-                      <th className="px-1.5 py-3">GOZADOS</th><th className="px-1.5 py-3">PEND. {activeYear - 1}</th><th className="px-1.5 py-3">VENCE</th><th className="px-1.5 py-3">POR VENCER</th><th className="px-1.5 py-3">PEND. {activeYear}</th>
-                    </tr>
-                  </thead>
-                  {Object.entries(grouped).map(([groupName, rows]) => (
-                    <tbody key={groupName}>
-                      <tr className="border-y border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-950"><td colSpan={21} className="px-4 py-2 text-[11px] font-black tracking-[0.14em] text-slate-600 dark:text-slate-300">{groupName}</td></tr>
-                      {rows.map((row) => {
-                        const d = derived(row)
-                        return (
-                          <tr key={row.id} className="border-b border-slate-200 align-top dark:border-slate-800">
-                            <td className="px-1.5 py-3 text-center font-black text-slate-500">{row.codigo_excel || '-'}</td>
-                            <td className="px-1.5 py-3">
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                  <p className="line-clamp-2 font-black">{row.trabajador_nombre}</p>
-                                  <p className="mt-1 font-mono text-[9px] text-slate-400">{row.dni}</p>
-                                </div>
-                                <div className="flex shrink-0 gap-1">
-                                  <button onClick={() => openManualRequest(row)} className="rounded-lg border border-blue-200 p-1.5 text-blue-600 hover:bg-blue-50 dark:border-blue-500/30 dark:text-blue-300 dark:hover:bg-blue-500/10" title="Registrar vacaciones manuales">
-                                    <UserPlus size={12} />
-                                  </button>
-                                  <button onClick={() => openEditEditor(row)} className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800" title="Editar trabajador">
-                                    <Pencil size={12} />
-                                  </button>
-                                  <button onClick={() => setDeleteTarget(row)} className="rounded-lg border border-red-200 p-1.5 text-red-600 hover:bg-red-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10" title="Eliminar trabajador de la tabla">
-                                    <Trash2 size={12} />
-                                  </button>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="px-1.5 py-3 text-slate-600 dark:text-slate-300"><span className="line-clamp-2 block">{row.cargo || '--'}</span></td>
-                            <td className="px-1.5 py-3 text-center font-black">{num(row.saldo_arrastre)}</td>
-                            {months.map((col) => {
-                              const view = getMonthView(row, col)
-                              return <td key={col.key} className="px-0.5 py-2"><button onClick={() => setDetail(buildMonthDetail(row, col, requestsYear))} className={`w-full rounded-lg px-0.5 py-1 font-black ${view.total > 0 || view.requests.length ? 'bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-blue-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-blue-500/20 dark:hover:text-blue-200' : 'text-slate-300 hover:bg-slate-100 dark:text-slate-700 dark:hover:bg-slate-800'}`}>{view.total}</button></td>
-                            })}
-                            <td className="px-1.5 py-3 text-center font-black text-blue-600 dark:text-blue-300">{d.gozados}</td>
-                            <td className="px-1.5 py-3 text-center font-black">{d.pendientesPrev}</td>
-                            <td className="px-1.5 py-3 text-center font-black text-slate-500 dark:text-slate-300">{shortDate(row.fecha_vencimiento)}</td>
-                            <td className="px-1.5 py-3 text-center font-black text-amber-600 dark:text-amber-300">{d.porVencer}</td>
-                            <td className="px-1.5 py-3 text-center font-black text-emerald-600 dark:text-emerald-300">{d.pendientesPeriodo}</td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  ))}
-                </table>
-              </div>
-            )}
+          <div className="order-2 sm:order-4 flex items-center gap-2">
+            <button onClick={() => void fetchAll()} aria-label="Actualizar" title="Actualizar" className={`${ICON_BTN} hidden sm:flex`}><RefreshCw size={17} className={loading ? 'animate-spin' : ''} /></button>
+            <button onClick={toggleTheme} aria-label={isDark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'} className={ICON_BTN}>{isDark ? <Sun size={18} /> : <Moon size={18} />}</button>
+            <button onClick={exportExcel} disabled={exporting || !balancesYear.length} aria-label="Exportar Excel de vacaciones" className="h-10 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50 transition-colors">
+              {exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}<span className="hidden sm:inline">Exportar Excel</span>
+            </button>
           </div>
+        </div>
+      </header>
 
-          <div className="space-y-5">
-            <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-              <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800"><p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-400">Solicitudes en tiempo real</p></div>
-              <div className="max-h-[520px] space-y-3 overflow-y-auto p-4">
-                {liveRequests.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-400 dark:border-slate-700">Aun no hay solicitudes de vacaciones.</div>
-                ) : liveRequests.map((item) => (
-                  <div key={item.id} className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
-                    <div className="flex items-start justify-between gap-3">
-                      <div><p className="font-black">{item.trabajador_nombre}</p><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{longDate(item.fecha_inicio)} al {longDate(item.fecha_fin)}</p></div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <button onClick={() => openEditRequest(item)} className="rounded-lg border border-blue-200 p-1.5 text-blue-600 hover:bg-blue-50 dark:border-blue-500/30 dark:text-blue-300 dark:hover:bg-blue-500/10" title="Editar solicitud">
-                          <Pencil size={12} />
-                        </button>
-                        <button onClick={() => setDeleteRequestTarget(item)} className="rounded-lg border border-red-200 p-1.5 text-red-600 hover:bg-red-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10" title="Eliminar solicitud">
-                          <Trash2 size={12} />
-                        </button>
-                        <span className={`rounded-full border px-2.5 py-1 text-[10px] font-black uppercase ${prevStatus(item.estado)}`}>{item.estado}</span>
-                      </div>
-                    </div>
-                    <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400"><span>{item.dias_solicitados} dias</span><span>-</span><span>{item.area || 'SIN AREA'}</span></div>
-                    {item.comentario && <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-600 dark:bg-slate-950 dark:text-slate-300">{item.comentario}</p>}
-                    <p className="mt-3 text-[11px] text-slate-400">Registrada: {dateTime(item.created_at)}</p>
-                    {item.estado === 'solicitada' && (
-                      <div className="mt-4 grid gap-2 sm:grid-cols-2">
-                        <button onClick={() => void resolveRequest(item, 'aprobada')} disabled={resolvingId === item.id} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-black text-white disabled:opacity-50">{resolvingId === item.id ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />} APROBAR</button>
-                        <button onClick={() => void resolveRequest(item, 'cancelada')} disabled={resolvingId === item.id} className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-3 py-2 text-xs font-black text-white disabled:opacity-50">{resolvingId === item.id ? <Loader2 size={14} className="animate-spin" /> : <XCircle size={14} />} RECHAZAR</button>
-                      </div>
-                    )}
-                  </div>
+      <main className="@container max-w-[1800px] mx-auto w-full px-4 sm:px-6 lg:px-7 py-5 flex flex-col gap-4">
+        {/* Números del periodo */}
+        <div className="grid grid-cols-2 @min-[760px]:grid-cols-3 @min-[1150px]:grid-cols-5 gap-3">
+          <Kpi label="Por aprobar" tono={pendientes.length ? 'ambar' : undefined} onClick={irASolicitudes}
+            derecha={<Clock size={18} className={pendientes.length ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'} />}
+            sub={resumen.masAntigua ? `La más antigua, ${haceTexto(resumen.masAntigua)} →` : 'Todo al día'}>
+            <Numero valor={pendientes.length} />
+          </Kpi>
+          <Kpi label="De vacaciones hoy" sub={!vuelven.length ? 'Nadie está de vacaciones hoy' : vuelven.length === 1 ? `Vuelve el ${vuelven[0]}` : `Vuelven el ${vuelven.slice(0, 2).join(' y el ')}${vuelven.length > 2 ? '…' : ''}`}
+            derecha={<div className="flex">{resumen.deVacaciones.slice(0, 3).map((r, i) => <span key={r.id} className={`rounded-full ring-2 ring-white dark:ring-slate-900 ${i ? '-ml-2' : ''}`}><Iniciales texto={getInitials(r.trabajador_nombre)} dni={r.dni} size={26} /></span>)}</div>}>
+            <Numero valor={resumen.deVacaciones.length} />
+          </Kpi>
+          <Kpi label="Salen en 30 días" sub={resumen.salen.length ? `${resumen.salenAprobadas} aprobadas · ${resumen.salen.length - resumen.salenAprobadas} por aprobar` : 'Nadie sale pronto'}>
+            <Numero valor={resumen.salen.length} />
+          </Kpi>
+          <Kpi label={`Días gozados ${activeYear}`} sub={resumen.gozados ? `${MESES_LARGO[resumen.mejorMes]}, el mes con más` : 'Aún nadie gozó vacaciones'}>
+            <div className="flex items-end justify-between gap-3">
+              <Numero valor={resumen.gozados} />
+              <div className="hidden @min-[480px]:flex items-end gap-[2px] h-[30px] w-24 shrink-0" aria-hidden="true">
+                {resumen.porMes.map((v, i) => (
+                  <motion.span key={i} className="flex-1 rounded-[2px] bg-blue-600" style={{ height: `${Math.max(8, (v / Math.max(1, ...resumen.porMes)) * 100)}%`, opacity: i === mesActual ? 1 : 0.4, originY: 1 }}
+                    initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4, ease: EASE, delay: i * 0.03 }} />
                 ))}
               </div>
             </div>
+          </Kpi>
+          <div className="col-span-2 @min-[760px]:col-span-1 grid">
+            <Kpi label="Saldo por gozar" sub={resumen.vencen ? `${resumen.vencen} ${resumen.vencen === 1 ? 'persona vence' : 'personas vencen'} antes del ${sinPunto(format(asDate(resumen.limite), 'd MMM', { locale: es }))}` : 'Nada vence en los próximos 45 días'}
+              derecha={resumen.porVencer > 0 ? <span className="inline-flex items-center gap-1 h-[22px] px-2 rounded-full text-[11px] font-bold text-amber-800 bg-amber-50 dark:text-amber-300 dark:bg-amber-500/15 whitespace-nowrap"><AlertTriangle size={12} />{resumen.porVencer} por vencer</span> : null}>
+              <Numero valor={resumen.saldo} /><span className="text-[15px] font-semibold text-slate-500 ml-1">días</span>
+            </Kpi>
           </div>
-        </section>
-      </div>
+        </div>
+
+        {/* Quién sale + solicitudes */}
+        <div className="grid gap-3 @min-[1000px]:grid-cols-[minmax(0,1fr)_380px] items-stretch">
+          <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.26, ease: EASE }} className={`${CARD} p-4 sm:p-5 flex flex-col gap-3.5 min-w-0 @min-[1000px]:min-h-[440px]`}>
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div><h2 className="text-[15px] font-bold">¿Quién sale?</h2><p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Próximas semanas · aprobadas y por aprobar</p></div>
+              <div className="flex gap-3 text-xs text-slate-600 dark:text-slate-300 flex-wrap">
+                <span className="inline-flex items-center gap-1.5"><span className="w-3.5 h-2.5 rounded-[3px] bg-blue-600" />Aprobada</span>
+                <span className="inline-flex items-center gap-1.5"><span className="w-3.5 h-2.5 rounded-[3px] bg-amber-500/20 border-[1.5px] border-dashed border-amber-500" />Por aprobar</span>
+                <span className="inline-flex items-center gap-1.5"><span className="w-3.5 h-2.5 rounded-[3px] bg-teal-500/20" />Feriado</span>
+              </div>
+            </div>
+            <QuienSale salidas={salidas} feriados={feriados} hoy={hoy} />
+          </motion.section>
+
+          <section ref={solicitudesRef} className={`${CARD} order-first @min-[1000px]:order-none flex flex-col overflow-hidden scroll-mt-24 @min-[1000px]:relative @min-[1000px]:min-h-[440px]`}>
+            <div className="@min-[1000px]:absolute @min-[1000px]:inset-0 flex flex-col min-h-0">
+              <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-col gap-2.5 border-b border-slate-200 dark:border-slate-800">
+                <h2 className="text-[15px] font-bold">Solicitudes</h2>
+                <div role="tablist" aria-label="Solicitudes" className="inline-flex self-start bg-slate-100 dark:bg-slate-800 rounded-xl p-[3px] gap-0.5">
+                  {([['pendientes', 'Por aprobar', pendientes.length], ['recientes', 'Recientes', null]] as const).map(([id, label, n]) => (
+                    <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+                      className={`h-8 px-3 rounded-[9px] text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors ${tab === id ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-[0_1px_3px_rgba(15,23,42,0.1)]' : 'text-slate-600 dark:text-slate-400'}`}>
+                      {label}{n != null && <span className={`min-w-5 h-5 px-1.5 rounded-full text-[11px] font-bold inline-flex items-center justify-center ${n ? 'bg-amber-500 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-500'}`}>{n}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-2.5 max-h-[640px] @min-[1000px]:max-h-none">
+                {listaSolicitudes.length === 0 ? (
+                  <div className="flex flex-col items-center gap-2 text-center py-9 px-4">
+                    <span className={`w-12 h-12 rounded-[14px] flex items-center justify-center ${tab === 'pendientes' ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'}`}>{tab === 'pendientes' ? <Check size={24} /> : <CalendarDays size={22} />}</span>
+                    <p className="font-bold">{tab === 'pendientes' ? 'Todo al día' : 'Sin movimientos'}</p>
+                    <p className="text-[13px] text-slate-500 dark:text-slate-400">{tab === 'pendientes' ? 'No hay solicitudes por aprobar. Las nuevas aparecen aquí al instante.' : `No hay solicitudes resueltas en ${activeYear}.`}</p>
+                  </div>
+                ) : (
+                  <AnimatePresence initial={false} mode="popLayout">
+                    {listaSolicitudes.map((item) => (
+                      <TarjetaSolicitud key={item.id} item={item} saldo={saldoPorDni.get(item.dni) ?? null} cruce={item.estado === 'solicitada' ? cruceDe(item) : null}
+                        resolviendo={resolvingId === item.id} onAprobar={() => void resolveRequest(item, 'aprobada')} onRechazar={() => void resolveRequest(item, 'cancelada')}
+                        onEditar={() => openEditRequest(item)} onEliminar={() => setDeleteRequestTarget(item)} />
+                    ))}
+                  </AnimatePresence>
+                )}
+              </div>
+            </div>
+          </section>
+        </div>
+
+        {/* Control anual (la tabla de siempre) */}
+        <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.26, ease: EASE, delay: 0.08 }} className={`${CARD} overflow-hidden`}>
+          <div className="p-4 sm:p-5 flex flex-col gap-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div><h2 className="text-[15px] font-bold">Control anual {activeYear}</h2><p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Días gozados por mes · toca un mes para ver o registrar</p></div>
+              <div className="hidden md:flex gap-3 items-center text-xs text-slate-600 dark:text-slate-300">
+                <span className="inline-flex items-center gap-1.5"><span className="h-[18px] min-w-[18px] rounded-[5px] bg-blue-600/50 text-white text-[10px] font-bold inline-flex items-center justify-center">5</span>gozados</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-[18px] min-w-[18px] rounded-[5px] border-[1.5px] border-dashed border-amber-500 text-amber-700 dark:text-amber-300 text-[10px] font-bold inline-flex items-center justify-center">·</span>por aprobar</span>
+                {mesActual >= 0 && <span className="inline-flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded bg-blue-50 dark:bg-blue-500/15" />mes actual</span>}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="w-full sm:w-72 h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center gap-2 px-3 text-sm">
+                <Search size={16} className="text-slate-400 shrink-0" />
+                <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar por nombre, cargo o DNI" aria-label="Buscar trabajador" className="bg-transparent outline-none flex-1 min-w-0 placeholder:text-slate-400" />
+              </label>
+              <label className={`${BTN} relative grow sm:grow-0`}>
+                <Filter size={15} className="text-slate-500" />
+                <select value={area} onChange={(e) => setArea(e.target.value)} aria-label="Área" className="appearance-none bg-transparent outline-none pr-5 cursor-pointer flex-1 sm:flex-none sm:max-w-[200px] truncate">
+                  {areas.map((item) => <option key={item} value={item}>{item === 'TODAS' ? 'Todas las áreas' : nombrePropio(item)}</option>)}
+                </select>
+                <ChevronDown size={14} className="absolute right-3 pointer-events-none text-slate-400" />
+              </label>
+              <div className="flex gap-1.5 overflow-x-auto max-w-full">
+                <button onClick={() => setChip('todos')} aria-pressed={chip === 'todos'} className={chipCls(chip === 'todos')}>Todos</button>
+                <button onClick={() => setChip(chip === 'vencen' ? 'todos' : 'vencen')} aria-pressed={chip === 'vencen'} className={chipCls(chip === 'vencen')}>Vencen pronto <span className="opacity-70 tabular-nums">{conteoChips.vencen}</span></button>
+                <button onClick={() => setChip(chip === 'saldo' ? 'todos' : 'saldo')} aria-pressed={chip === 'saldo'} className={chipCls(chip === 'saldo')}>Saldo alto (60+) <span className="opacity-70 tabular-nums">{conteoChips.saldo}</span></button>
+              </div>
+              <span className="ml-auto text-xs text-slate-500 dark:text-slate-400">{totalFilas} {totalFilas === 1 ? 'persona' : 'personas'}</span>
+            </div>
+          </div>
+
+          {loading && !balances.length ? (
+            <div className="p-5 flex flex-col gap-2.5 animate-pulse" aria-label="Cargando">{Array.from({ length: 6 }, (_, i) => <div key={i} className="h-11 rounded-xl bg-slate-100 dark:bg-slate-800" />)}</div>
+          ) : !balancesYear.length ? (
+            <div className="flex flex-col items-center gap-2 text-center py-14 px-6">
+              <span className="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center"><CalendarDays size={22} /></span>
+              <p className="font-bold">No hay saldos para {activeYear}</p>
+              <p className="text-[13px] text-slate-500 dark:text-slate-400">Agrega trabajadores para empezar el control del año.</p>
+              <button onClick={openNewEditor} className={BTN}><UserPlus size={15} /> Nuevo trabajador</button>
+            </div>
+          ) : !totalFilas ? (
+            <div className="flex flex-col items-center gap-2 text-center py-14 px-6">
+              <span className="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center"><Search size={22} /></span>
+              <p className="font-bold">Nadie coincide{query.trim() ? ` con «${query.trim()}»` : ''}</p>
+              <p className="text-[13px] text-slate-500 dark:text-slate-400">Prueba con el DNI o quita los filtros.</p>
+              <button onClick={() => { setQuery(''); setArea('TODAS'); setChip('todos') }} className={BTN}>Limpiar filtros</button>
+            </div>
+          ) : (
+            <>
+              {/* Escritorio: la tabla */}
+              <div className="hidden lg:block max-h-[75vh] overflow-auto">
+                <table className="w-full border-collapse text-[13px] tabular-nums">
+                  <thead className="sticky top-0 z-20">
+                    <tr className="text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                      <th className={`${TH} w-10 hidden @min-[1200px]:table-cell`}>#</th>
+                      <th className={`${TH} sticky left-0 z-10 text-left min-w-[220px]`}>Empleado</th>
+                      <th className={TH}>Saldo {activeYear - 1}</th>
+                      {months.map((col) => <th key={col.key} className={`px-1 py-2.5 border-b border-slate-200 dark:border-slate-700 ${col.monthIndex === mesActual ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300' : 'bg-slate-50 dark:bg-slate-800'}`}>{col.label}</th>)}
+                      {['Gozados', `Pend. ${activeYear - 1}`, 'Vence', 'Por vencer', `Pend. ${activeYear}`].map((t) => <th key={t} className={TH}>{t}</th>)}
+                    </tr>
+                  </thead>
+                  {gruposControl.map(([groupName, rows]) => {
+                    const cerrado = cerrados.has(groupName)
+                    const totales = rows.reduce((acc, row) => { const d = derived(row); return { goz: acc.goz + d.gozados, pend: acc.pend + d.pendientesPeriodo } }, { goz: 0, pend: 0 })
+                    return (
+                      <tbody key={groupName}>
+                        <tr>
+                          <td colSpan={21} className="p-0 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800">
+                            <button onClick={() => setCerrados((s) => { const n = new Set(s); if (n.has(groupName)) n.delete(groupName); else n.add(groupName); return n })} aria-expanded={!cerrado}
+                              className="sticky left-0 w-max px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5">
+                              <ChevronDown size={14} className={`transition-transform ${cerrado ? '-rotate-90' : ''}`} />{nombrePropio(groupName)}
+                              <span className="font-medium text-slate-500 dark:text-slate-400 ml-1.5">{rows.length} {rows.length === 1 ? 'persona' : 'personas'} · {totales.goz} días gozados · {totales.pend} por gozar</span>
+                            </button>
+                          </td>
+                        </tr>
+                        {!cerrado && rows.map((row) => {
+                          const d = derived(row)
+                          return (
+                            <tr key={row.id} className="group border-b border-slate-100 dark:border-slate-800/70 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                              <td className="px-1.5 py-2 text-center text-xs text-slate-400 hidden @min-[1200px]:table-cell">{row.codigo_excel || '—'}</td>
+                              <td className="sticky left-0 z-[1] px-2 py-2 bg-white dark:bg-slate-900 group-hover:bg-slate-50 dark:group-hover:bg-slate-800 transition-colors max-w-[300px]">
+                                <div className="relative flex items-center gap-2.5 min-w-0">
+                                  <Iniciales texto={getInitials(row.trabajador_nombre)} dni={row.dni} size={32} />
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-[13px] font-semibold text-slate-900 dark:text-white truncate" title={nombrePropio(row.trabajador_nombre)}>{nombrePropio(row.trabajador_nombre)}</p>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate" title={`${row.cargo || 'Sin cargo'} · ${row.dni}`}>{row.cargo ? nombrePropio(row.cargo) : 'Sin cargo'} · {row.dni}</p>
+                                  </div>
+                                  <div className="absolute right-0 top-1/2 -translate-y-1/2 pl-6 flex gap-1 bg-gradient-to-r from-transparent via-slate-50 to-slate-50 dark:via-slate-800 dark:to-slate-800 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">{acciones(row)}</div>
+                                </div>
+                              </td>
+                              <td className="px-1.5 py-2 text-center font-bold">{num(row.saldo_arrastre)}</td>
+                              {months.map((col) => <td key={col.key} className={`px-0.5 py-2 text-center ${col.monthIndex === mesActual ? 'bg-blue-50/70 dark:bg-blue-500/10' : ''}`}>{celdaMes(row, col)}</td>)}
+                              <td className="px-1.5 py-2 text-center">
+                                <div className="inline-flex flex-col items-center gap-1"><b className="text-blue-700 dark:text-blue-300">{d.gozados}</b>
+                                  <span className="w-9 h-[3px] rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"><span className="block h-full bg-blue-600" style={{ width: `${Math.min(100, (d.gozados * 100) / Math.max(1, num(row.saldo_arrastre)))}%` }} /></span></div>
+                              </td>
+                              <td className="px-1.5 py-2 text-center font-semibold">{d.pendientesPrev}</td>
+                              <td className="px-1.5 py-2 text-center">{venceCelda(row)}</td>
+                              <td className="px-1.5 py-2 text-center font-bold text-amber-700 dark:text-amber-400">{d.porVencer}</td>
+                              <td className="px-1.5 py-2 text-center"><span className={`inline-flex h-[26px] min-w-[34px] px-2 rounded-[7px] items-center justify-center font-bold ${d.pendientesPeriodo > 0 ? 'text-emerald-700 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-500/15' : 'text-slate-500 bg-slate-100 dark:bg-slate-800'}`}>{d.pendientesPeriodo}</span></td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    )
+                  })}
+                </table>
+              </div>
+
+              {/* Celular y tablet: tarjetas con los 12 meses */}
+              <div className="lg:hidden">
+                {gruposControl.map(([groupName, rows]) => (
+                  <div key={groupName}>
+                    <p className="px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800">{nombrePropio(groupName)} <span className="font-medium text-slate-500">· {rows.length} {rows.length === 1 ? 'persona' : 'personas'}</span></p>
+                    {rows.map((row) => {
+                      const d = derived(row)
+                      return (
+                        <div key={row.id} className="px-4 py-3 border-b border-slate-100 dark:border-slate-800/70 flex flex-col gap-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Iniciales texto={getInitials(row.trabajador_nombre)} dni={row.dni} size={34} />
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm font-semibold truncate">{nombrePropio(row.trabajador_nombre)}</p>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{row.cargo ? nombrePropio(row.cargo) : 'Sin cargo'} · saldo {activeYear - 1}: {num(row.saldo_arrastre)}</p>
+                            </div>
+                            <div className="text-right shrink-0"><p className="text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">{d.pendientesPeriodo}</p><p className="text-[11px] text-slate-500">por gozar</p></div>
+                          </div>
+                          <div className="grid grid-cols-12 gap-[3px]">
+                            {months.map((col) => (
+                              <div key={col.key} className="flex flex-col items-center gap-0.5 min-w-0">
+                                <span className={`text-[9.5px] ${col.monthIndex === mesActual ? 'font-bold text-blue-700 dark:text-blue-300' : 'text-slate-400'}`}>{MES_LETRA[col.monthIndex]}</span>
+                                {celdaMes(row, col, true)}
+                              </div>
+                            ))}
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {vencePronto(row) && <span className="inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11px] font-semibold text-amber-800 bg-amber-50 dark:text-amber-300 dark:bg-amber-500/15"><AlertTriangle size={12} />Vence {sinPunto(format(asDate(row.fecha_vencimiento!), 'd MMM', { locale: es }))} · {d.porVencer} días</span>}
+                            <div className="ml-auto flex gap-1">{acciones(row)}</div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </motion.section>
+      </main>
     </div>
+    </MotionConfig>
   )
 }
 
