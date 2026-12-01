@@ -5,45 +5,47 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { format, subDays } from 'date-fns'
-import { ChevronRight, PanelLeftClose, PanelLeftOpen, UserPlus } from 'lucide-react'
+import {
+  LayoutDashboard, UserPlus, FileSpreadsheet, TreePalm, Stethoscope, BarChart3, Trophy, Timer, CalendarOff,
+  PanelLeftClose, PanelLeftOpen, X, type LucideIcon,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { supabase } from '@/utils/supabase/client'
-
-type SidebarTone = 'emerald' | 'orange' | 'indigo' | 'fuchsia' | 'teal' | 'rose' | 'blue'
 
 type SidebarItem = {
   key: string
   title: string
-  description: string
-  gif?: string
-  icon?: ReactNode
-  tone: SidebarTone
+  Icon: LucideIcon
+  color: string
   href?: string
   badge?: number
   onClick?: () => void
 }
-
-// Solo el acento (barra activa + halo). Resto del card stays neutro slate.
-const accent: Record<SidebarTone, { bar: string; halo: string; chip: string }> = {
-  emerald: { bar: 'bg-emerald-500', halo: 'shadow-emerald-500/30', chip: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300' },
-  orange:  { bar: 'bg-orange-500',  halo: 'shadow-orange-500/30',  chip: 'bg-orange-500/10 text-orange-600 dark:text-orange-300' },
-  indigo:  { bar: 'bg-indigo-500',  halo: 'shadow-indigo-500/30',  chip: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-300' },
-  fuchsia: { bar: 'bg-fuchsia-500', halo: 'shadow-fuchsia-500/30', chip: 'bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-300' },
-  teal:    { bar: 'bg-teal-500',    halo: 'shadow-teal-500/30',    chip: 'bg-teal-500/10 text-teal-600 dark:text-teal-300' },
-  rose:    { bar: 'bg-rose-500',    halo: 'shadow-rose-500/30',    chip: 'bg-rose-500/10 text-rose-600 dark:text-rose-300' },
-  blue:    { bar: 'bg-blue-500',    halo: 'shadow-blue-500/30',    chip: 'bg-blue-500/10 text-blue-600 dark:text-blue-300' },
-}
+type SidebarGroup = { label: string; items: SidebarItem[] }
+type EstadoReloj = { ultima: Date | null; cargado: boolean }
 
 const workerOnlyPaths = ['/setup', '/escaner', '/kiosko', '/ranking']
 const SIDEBAR_OPEN_KEY = 'ruag_sidebar_open'
+const ANCHO_ABIERTA = 248
+const ANCHO_CERRADA = 72
 
-function todayKey() {
-  return format(new Date(), 'yyyy-MM-dd')
+// Fechas en hora de Lima: el servidor (UTC) y el navegador calculan lo mismo y no hay error de hidratación.
+function limaKey() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(new Date())
 }
 
 function defaultMetricHref() {
-  const today = new Date()
-  return `/metricas?from=${format(subDays(today, 29), 'yyyy-MM-dd')}&to=${format(today, 'yyyy-MM-dd')}`
+  const hoy = limaKey()
+  return `/metricas?from=${format(subDays(new Date(`${hoy}T12:00:00`), 29), 'yyyy-MM-dd')}&to=${hoy}`
+}
+
+/** «hace 3 min», «hace 2 h», «a las 08:41». */
+function haceCuanto(d: Date) {
+  const min = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000))
+  if (min < 1) return 'hace un momento'
+  if (min < 60) return `hace ${min} min`
+  if (min < 180) return `hace ${Math.floor(min / 60)} h`
+  return `a las ${new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit', hour12: false }).format(d)}`
 }
 
 export default function AdminSidebarShell({ children }: { children: ReactNode }) {
@@ -53,10 +55,11 @@ export default function AdminSidebarShell({ children }: { children: ReactNode })
   const [mobileOpen, setMobileOpen] = useState(false)
   const [vacacionesPendientes, setVacacionesPendientes] = useState(0)
   const [descansosPendientes, setDescansosPendientes] = useState(0)
+  const [reloj, setReloj] = useState<EstadoReloj>({ ultima: null, cargado: false })
 
   const hidden = workerOnlyPaths.some((path) => pathname?.startsWith(path))
 
-  // Persistir estado open/cerrado
+  // Persistir estado abierto/cerrado
   useEffect(() => {
     try {
       const stored = localStorage.getItem(SIDEBAR_OPEN_KEY)
@@ -67,6 +70,14 @@ export default function AdminSidebarShell({ children }: { children: ReactNode })
     try { localStorage.setItem(SIDEBAR_OPEN_KEY, open ? '1' : '0') } catch {}
   }, [open])
 
+  // Cerrar el menú del celular con Escape
+  useEffect(() => {
+    if (!mobileOpen) return
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobileOpen(false) }
+    window.addEventListener('keydown', esc)
+    return () => window.removeEventListener('keydown', esc)
+  }, [mobileOpen])
+
   const fetchPending = async () => {
     const [vacaciones, descansos] = await Promise.all([
       supabase.from('vacaciones_solicitudes').select('id', { count: 'exact', head: true }).eq('estado', 'solicitada'),
@@ -76,9 +87,24 @@ export default function AdminSidebarShell({ children }: { children: ReactNode })
     if (!descansos.error) setDescansosPendientes(descansos.count ?? 0)
   }
 
+  // Última marca del reloj de la oficina hoy (ingreso o salida con huella). No sabemos si el
+  // equipo está conectado: solo cuándo llegó su última marca.
+  const fetchReloj = async () => {
+    const { data, error } = await supabase.from('registro_asistencias')
+      .select('hora_ingreso, hora_salida').eq('fecha', limaKey()).like('notas', 'Escaner Oficina%')
+    if (error) return
+    let ultima = 0
+    for (const r of data ?? []) {
+      ultima = Math.max(ultima, Date.parse(r.hora_ingreso) || 0, r.hora_salida ? Date.parse(r.hora_salida) || 0 : 0)
+    }
+    setReloj({ ultima: ultima ? new Date(ultima) : null, cargado: true })
+  }
+
   useEffect(() => {
     if (hidden) return
     void fetchPending()
+    void fetchReloj()
+    const t = window.setInterval(() => { if (document.visibilityState === 'visible') void fetchReloj() }, 60_000)
 
     const vacaciones = supabase.channel('global-admin-vacaciones-sidebar')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'vacaciones_solicitudes' }, (payload) => {
@@ -99,13 +125,13 @@ export default function AdminSidebarShell({ children }: { children: ReactNode })
       .subscribe()
 
     return () => {
+      window.clearInterval(t)
       supabase.removeChannel(vacaciones)
       supabase.removeChannel(descansos)
     }
   }, [hidden])
 
   const triggerDashboardModal = (modal: 'excel' | 'feriado' | 'manual') => {
-    setOpen(false)
     setMobileOpen(false)
     if (pathname === '/') {
       window.dispatchEvent(new CustomEvent(`ruag-open-${modal}`))
@@ -114,85 +140,77 @@ export default function AdminSidebarShell({ children }: { children: ReactNode })
     router.push(`/?open=${modal}`)
   }
 
-  const items = useMemo<SidebarItem[]>(() => [
-    { key: 'inicio',          title: 'Dashboard',        description: 'Panel principal',     gif: '/ruag-logo.png',                 tone: 'blue',    href: '/' },
-    { key: 'manual',          title: 'Asistencia manual', description: 'Para quien no pudo marcar', icon: <UserPlus size={22} className="text-blue-600" />, tone: 'blue', onClick: () => triggerDashboardModal('manual') },
-    { key: 'excel',           title: 'Excel',            description: 'Exportar asistencia', gif: '/icons-web/excel.gif',           tone: 'emerald', onClick: () => triggerDashboardModal('excel') },
-    { key: 'vacaciones',      title: vacacionesPendientes > 0 ? 'Vacaciones' : 'Vacaciones', description: vacacionesPendientes > 0 ? `${vacacionesPendientes} pendiente(s)` : 'Solicitudes y saldos', gif: '/icons-web/vacaciones.gif', tone: 'orange', href: '/vacaciones', badge: vacacionesPendientes },
-    { key: 'analitica',       title: 'Analitica',        description: 'Metricas y graficos', gif: '/icons-web/analitica.gif',       tone: 'indigo',  href: defaultMetricHref() },
-    { key: 'ranking',         title: 'Ranking',          description: 'Top 10 de llegada',   gif: '/icons-web/ranking.gif',         tone: 'fuchsia', href: `/ranking?date=${todayKey()}&from=admin` },
-    { key: 'ranking-tardanza',title: 'Ranking tardanza', description: 'Llegadas tarde',      gif: '/icons-web/ranking-tardanza.gif',tone: 'rose',    href: `/ranking?date=${todayKey()}&from=admin&type=tardanza` },
-    { key: 'feriado',         title: 'Modo feriado',     description: 'Dia no laborable',    gif: '/icons-web/feriado.gif',         tone: 'teal',    onClick: () => triggerDashboardModal('feriado') },
-    { key: 'descanso',        title: 'Descanso medico',  description: descansosPendientes > 0 ? `${descansosPendientes} pendiente(s)` : 'Evidencias RRHH', gif: '/icons-web/descanso-medico.gif', tone: 'rose', href: '/descansos-medicos', badge: descansosPendientes },
+  const groups = useMemo<SidebarGroup[]>(() => [
+    { label: 'Asistencia', items: [
+      { key: 'inicio',  title: 'Inicio',            Icon: LayoutDashboard, color: '#2563EB', href: '/' },
+      { key: 'manual',  title: 'Asistencia manual', Icon: UserPlus,        color: '#2563EB', onClick: () => triggerDashboardModal('manual') },
+      { key: 'excel',   title: 'Exportar Excel',    Icon: FileSpreadsheet, color: '#059669', onClick: () => triggerDashboardModal('excel') },
+    ] },
+    { label: 'Solicitudes', items: [
+      { key: 'vacaciones', title: 'Vacaciones',      Icon: TreePalm,    color: '#EA580C', href: '/vacaciones', badge: vacacionesPendientes },
+      { key: 'descanso',   title: 'Descanso médico', Icon: Stethoscope, color: '#E11D48', href: '/descansos-medicos', badge: descansosPendientes },
+    ] },
+    { label: 'Reportes', items: [
+      { key: 'analitica', title: 'Analítica', Icon: BarChart3, color: '#4F46E5', href: defaultMetricHref() },
+      { key: 'ranking',   title: 'Ranking',   Icon: Trophy,    color: '#C026D3', href: `/ranking?date=${limaKey()}&from=admin` },
+      { key: 'tardanzas', title: 'Tardanzas', Icon: Timer,     color: '#DC2626', href: `/ranking?date=${limaKey()}&from=admin&type=tardanza` },
+    ] },
+    { label: 'Ajustes', items: [
+      { key: 'feriado', title: 'Modo feriado', Icon: CalendarOff, color: '#0D9488', onClick: () => triggerDashboardModal('feriado') },
+    ] },
   ], [descansosPendientes, pathname, vacacionesPendientes])
 
   if (hidden) return <>{children}</>
 
-  const sidebarWidth = open ? 256 : 76
+  const sidebarWidth = open ? ANCHO_ABIERTA : ANCHO_CERRADA
 
   return (
     <div className="min-h-screen">
-      {/* Mobile floating toggle */}
+      {/* Celular: botón flotante para abrir el menú */}
       <button
         type="button"
         onClick={() => setMobileOpen(true)}
         className="fixed left-3 top-3 z-[70] flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-200 bg-white/95 text-slate-700 shadow-lg backdrop-blur-sm transition active:scale-95 dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-200 lg:hidden"
-        aria-label="Abrir menu"
+        aria-label="Abrir menú"
       >
         <PanelLeftOpen size={20} />
       </button>
 
-      {/* Mobile scrim */}
       <AnimatePresence>
         {mobileOpen && (
           <motion.div
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}
             onClick={() => setMobileOpen(false)}
-            className="fixed inset-0 z-[80] bg-slate-950/40 backdrop-blur-sm lg:hidden"
+            className="fixed inset-0 z-[80] bg-slate-950/45 lg:hidden"
           />
         )}
       </AnimatePresence>
 
-      {/* Sidebar */}
+      {/* Escritorio */}
       <motion.aside
         animate={{ width: sidebarWidth }}
-        transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-        className={`fixed left-0 top-0 z-[90] hidden h-screen flex-col border-r border-slate-200/70 bg-white/80 backdrop-blur-2xl dark:border-slate-800/70 dark:bg-slate-950/85 lg:flex`}
-        style={{ boxShadow: '0 0 40px rgba(15,23,42,0.05)' }}
+        transition={{ type: 'spring', bounce: 0, duration: 0.3 }}
+        className="fixed left-0 top-0 z-[90] hidden h-screen flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950 lg:flex"
+        aria-label="Navegación"
       >
-        <SidebarBody
-          items={items}
-          open={open}
-          setOpen={setOpen}
-          pathname={pathname}
-          onNavigate={() => {}}
-        />
+        <SidebarBody groups={groups} open={open} onToggle={() => setOpen(!open)} pathname={pathname} onNavigate={() => {}} reloj={reloj} />
       </motion.aside>
 
-      {/* Mobile drawer */}
+      {/* Celular: el mismo menú sale desde la izquierda */}
       <AnimatePresence>
         {mobileOpen && (
           <motion.aside
             initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }}
-            transition={{ type: 'spring', stiffness: 360, damping: 34 }}
-            className="fixed left-0 top-0 z-[90] flex h-screen w-[280px] flex-col border-r border-slate-200/70 bg-white/95 backdrop-blur-2xl dark:border-slate-800/70 dark:bg-slate-950/95 lg:hidden"
+            transition={{ type: 'spring', bounce: 0, duration: 0.3 }}
+            className="fixed left-0 top-0 z-[90] flex h-[100dvh] w-[300px] max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950 lg:hidden"
+            aria-label="Navegación"
           >
-            <SidebarBody
-              items={items}
-              open
-              setOpen={() => setMobileOpen(false)}
-              pathname={pathname}
-              onNavigate={() => setMobileOpen(false)}
-              mobile
-            />
+            <SidebarBody groups={groups} open mobile onToggle={() => setMobileOpen(false)} pathname={pathname} onNavigate={() => setMobileOpen(false)} reloj={reloj} />
           </motion.aside>
         )}
       </AnimatePresence>
 
-      <div
-        className="transition-[padding] duration-300"
-        style={{ paddingLeft: 'var(--ruag-sidebar-pad, 0px)' }}
-      >
+      <div className="transition-[padding] duration-300" style={{ paddingLeft: 'var(--ruag-sidebar-pad, 0px)' }}>
         {children}
       </div>
       <style dangerouslySetInnerHTML={{ __html: `@media (min-width: 1024px) { :root { --ruag-sidebar-pad: ${sidebarWidth}px; } }` }} />
@@ -200,136 +218,147 @@ export default function AdminSidebarShell({ children }: { children: ReactNode })
   )
 }
 
-function SidebarBody({
-  items, open, setOpen, pathname, onNavigate, mobile = false,
-}: {
-  items: SidebarItem[]
+function SidebarBody({ groups, open, onToggle, pathname, onNavigate, reloj, mobile = false }: {
+  groups: SidebarGroup[]
   open: boolean
-  setOpen: (next: boolean) => void
+  onToggle: () => void
   pathname: string | null
   onNavigate: () => void
+  reloj: EstadoReloj
   mobile?: boolean
 }) {
+  const reciente = !!reloj.ultima && Date.now() - reloj.ultima.getTime() < 3 * 3600_000
+  const textoReloj = !reloj.cargado ? 'Revisando…' : reloj.ultima ? `Última marca ${haceCuanto(reloj.ultima)}` : 'Hoy aún sin marcas'
+  const ToggleIcon = mobile ? X : PanelLeftClose
+
   return (
     <>
-      {/* Brand */}
-      <div className={`flex items-center gap-3 border-b border-slate-200/70 px-3 py-4 dark:border-slate-800/70 ${open ? '' : 'justify-center'}`}>
-        <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-2xl bg-gradient-to-br from-blue-500 via-indigo-500 to-fuchsia-500 p-[2px] shadow-lg shadow-indigo-500/30">
-          <div className="flex h-full w-full items-center justify-center rounded-[14px] bg-white dark:bg-slate-900">
-            <img src="/ruag-logo.png" alt="RUAG" className="h-9 w-9 rounded-xl object-cover" />
-          </div>
-        </div>
+      {/* Marca */}
+      <div className={`flex items-center gap-2.5 px-3.5 pt-3.5 pb-2.5 ${open ? '' : 'justify-center px-0'}`}>
+        <img src="/ruag-logo.png" alt="RUAG" className="h-9 w-9 shrink-0 rounded-[10px] object-cover ring-1 ring-slate-200 dark:ring-slate-700" />
         {open && (
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-black tracking-tight text-slate-900 dark:text-white">RUAG Control</p>
-            <p className="truncate text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">Asistencias</p>
-          </div>
-        )}
-        {open && !mobile && (
-          <button
-            type="button"
-            onClick={() => setOpen(false)}
-            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-            aria-label="Cerrar menu"
-          >
-            <PanelLeftClose size={18} />
-          </button>
+          <>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-bold text-slate-900 dark:text-white">RUAG Control</p>
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">Asistencias</p>
+            </div>
+            <button type="button" onClick={onToggle} aria-label={mobile ? 'Cerrar menú' : 'Contraer menú'}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200">
+              <ToggleIcon size={18} />
+            </button>
+          </>
         )}
       </div>
 
-      {/* Items */}
-      <nav className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-3">
-        <ul className="flex flex-col gap-1">
-          {items.map((item) => (
-            <li key={item.key}>
-              <SidebarRow item={item} open={open} active={isActive(pathname, item)} onNavigate={onNavigate} />
-            </li>
-          ))}
-        </ul>
+      {/* Opciones */}
+      <nav className={`flex-1 px-3 pb-3 ${open ? 'overflow-y-auto' : 'overflow-visible'}`}>
+        {groups.map((g, gi) => (
+          <div key={g.label}>
+            {open
+              ? <p className="px-2.5 pt-4 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400">{g.label}</p>
+              : gi > 0 && <span className="mx-auto my-2 block h-px w-6 bg-slate-200 dark:bg-slate-800" />}
+            <ul className={`flex flex-col ${open ? 'gap-0.5' : 'items-center gap-1 pt-1'}`}>
+              {g.items.map((item) => (
+                <li key={item.key} className={open ? '' : 'w-full flex justify-center'}>
+                  <SidebarRow item={item} open={open} active={isActive(pathname, item)} onNavigate={onNavigate} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </nav>
 
-      {/* Footer toggle */}
-      {!mobile && (
-        <div className="border-t border-slate-200/70 p-2 dark:border-slate-800/70">
-          <button
-            type="button"
-            onClick={() => setOpen(!open)}
-            className={`flex w-full items-center gap-2 rounded-2xl px-2.5 py-2 text-xs font-black text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white ${open ? '' : 'justify-center'}`}
-          >
-            {open ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
-            {open && <span className="uppercase tracking-[0.14em]">Colapsar</span>}
+      {/* Pie: reloj de la oficina y contraer */}
+      <div className={`border-t border-slate-200 p-3 dark:border-slate-800 ${open ? 'space-y-2' : 'flex flex-col items-center gap-2'}`}>
+        {open ? (
+          <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-900">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${reciente ? 'bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.2)]' : 'bg-slate-400'}`} />
+            <div className="min-w-0">
+              <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">Reloj de oficina</p>
+              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">{textoReloj}</p>
+            </div>
+          </div>
+        ) : (
+          <span className="group relative flex h-6 w-6 items-center justify-center" tabIndex={0} aria-label={`Reloj de oficina: ${textoReloj}`}>
+            <span className={`h-2 w-2 rounded-full ${reciente ? 'bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.2)]' : 'bg-slate-400'}`} />
+            <Tooltip>Reloj de oficina · {textoReloj}</Tooltip>
+          </span>
+        )}
+        {!mobile && (
+          <button type="button" onClick={onToggle} aria-label={open ? 'Contraer menú' : 'Expandir menú'}
+            className={`group relative flex items-center gap-2.5 rounded-lg text-[13px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white ${open ? 'h-9 w-full px-2.5' : 'h-10 w-10 justify-center'}`}>
+            {open ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={18} />}
+            {open ? 'Contraer' : <Tooltip>Expandir</Tooltip>}
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </>
+  )
+}
+
+/** Nombre que aparece al pasar el mouse (o con el foco del teclado) sobre un ícono de la barra cerrada. */
+function Tooltip({ children }: { children: ReactNode }) {
+  return (
+    <span role="tooltip" className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 -translate-y-1/2 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 dark:bg-slate-700">
+      {children}
+    </span>
   )
 }
 
 function isActive(pathname: string | null, item: SidebarItem) {
   if (!pathname || !item.href) return false
-  const cleanHref = item.href.split('?')[0]
-  if (cleanHref === '/') return pathname === '/'
-  return pathname.startsWith(cleanHref)
+  const href = item.href.split('?')[0]
+  if (href === '/') return pathname === '/'
+  return pathname.startsWith(href)
 }
 
 function SidebarRow({ item, open, active, onNavigate }: { item: SidebarItem; open: boolean; active: boolean; onNavigate: () => void }) {
-  const tone = accent[item.tone]
+  const { Icon, color } = item
+  const badge = item.badge && item.badge > 0 ? (item.badge > 9 ? '9+' : String(item.badge)) : null
+  const etiqueta = badge ? `${item.title} · ${badge} pendiente${badge === '1' ? '' : 's'}` : item.title
 
-  const inner = (
-    <div className={`relative flex w-full items-center gap-3 rounded-2xl px-2 py-2 transition-all ${
-      active
-        ? 'bg-slate-100 dark:bg-slate-800/70'
-        : 'hover:bg-slate-100/70 dark:hover:bg-slate-800/40'
-    } ${open ? '' : 'justify-center'}`}>
-      {/* Barra activa lateral */}
-      {active && (
-        <motion.span
-          layoutId="ruag-sidebar-active-bar"
-          className={`absolute left-0 top-1/2 h-7 w-1 -translate-y-1/2 rounded-full ${tone.bar}`}
-          transition={{ type: 'spring', stiffness: 400, damping: 32 }}
-        />
+  const tile = (
+    <span
+      className="relative flex shrink-0 items-center justify-center transition-colors"
+      style={{
+        width: open ? 28 : 44, height: open ? 28 : 44, borderRadius: open ? 8 : 12, color,
+        background: `${color}${active ? '26' : '17'}`,
+        boxShadow: active && !open ? `inset 0 0 0 2px ${color}55` : undefined,
+      }}
+    >
+      <Icon size={open ? 16 : 19} strokeWidth={2} />
+      {!open && badge && (
+        <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full border-2 border-white bg-rose-500 px-1 text-[10px] font-bold text-white dark:border-slate-950">{badge}</span>
       )}
-
-      {/* Icono tile */}
-      <span className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-slate-200/70 transition group-hover:scale-105 dark:bg-slate-900 dark:ring-slate-700/60 ${active ? `shadow-md ${tone.halo}` : ''}`}>
-        {item.gif ? <img src={item.gif} alt="" className="h-9 w-9 object-contain" /> : item.icon}
-        {!!item.badge && item.badge > 0 && (
-          <span className="absolute -right-1 -top-1 flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-black text-white ring-2 ring-white dark:ring-slate-950">
-            {item.badge > 9 ? '9+' : item.badge}
-          </span>
-        )}
-      </span>
-
-      {/* Texto */}
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.span
-            initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -6 }}
-            transition={{ duration: 0.15 }}
-            className="flex min-w-0 flex-1 flex-col text-left"
-          >
-            <span className={`truncate text-sm font-black tracking-tight ${active ? 'text-slate-900 dark:text-white' : 'text-slate-700 dark:text-slate-200'}`}>{item.title}</span>
-            <span className="truncate text-[11px] font-semibold text-slate-400">{item.description}</span>
-          </motion.span>
-        )}
-      </AnimatePresence>
-      {open && (
-        <ChevronRight size={14} className={`shrink-0 transition ${active ? 'text-slate-700 dark:text-slate-200' : 'text-slate-300 dark:text-slate-600'}`} />
-      )}
-    </div>
+    </span>
   )
 
-  const cls = 'group block w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded-2xl'
+  const inner = open ? (
+    <span className={`relative flex h-10 w-full items-center gap-3 rounded-[10px] px-2.5 text-sm transition-colors ${active
+      ? 'bg-blue-50 font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
+      : 'font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/70'}`}>
+      {active && <span className="absolute -left-3 top-2.5 bottom-2.5 w-[3px] rounded-r-full bg-blue-600 dark:bg-blue-400" />}
+      {tile}
+      <span className="min-w-0 flex-1 truncate">{item.title}</span>
+      {badge && <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[11px] font-bold text-white">{badge}</span>}
+    </span>
+  ) : (
+    <span className="relative flex items-center justify-center">
+      {tile}
+      <Tooltip>{etiqueta}</Tooltip>
+    </span>
+  )
 
+  const cls = 'group block rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-blue-500'
   if (item.href) {
     return (
-      <Link href={item.href} onClick={onNavigate} className={cls} title={item.title}>
+      <Link href={item.href} onClick={onNavigate} className={cls} aria-label={open ? undefined : etiqueta} aria-current={active ? 'page' : undefined}>
         {inner}
       </Link>
     )
   }
   return (
-    <button type="button" onClick={() => { item.onClick?.(); onNavigate() }} className={cls} title={item.title}>
+    <button type="button" onClick={() => { item.onClick?.(); onNavigate() }} className={`${cls} ${open ? 'w-full text-left' : ''}`} aria-label={open ? undefined : etiqueta}>
       {inner}
     </button>
   )

@@ -1772,7 +1772,7 @@ export default function AdminDashboard() {
         )}
       </AnimatePresence>
 
-      <main className="max-w-[1600px] mx-auto w-full px-4 sm:px-6 lg:px-7 py-5 flex flex-col gap-4">
+      <main className="@container max-w-[1600px] mx-auto w-full px-4 sm:px-6 lg:px-7 py-5 flex flex-col gap-4">
         <KpiBand r={resumen} esHoy={esHoy} onSinMarcar={() => { setVistaActual('lista'); setFiltroEstado('SIN MARCAR') }} />
 
         <div className="flex gap-4 items-start">
@@ -1928,7 +1928,7 @@ export default function AdminDashboard() {
           </div>
 
           {vistaActual === 'lista' && (
-            <aside className="hidden min-[1400px]:flex w-[300px] shrink-0 flex-col gap-4">
+            <aside className="hidden @min-[1250px]:flex w-[300px] shrink-0 flex-col gap-4">
               <ComoMarcaron r={resumen} />
               <CumpleCard hoy={cumpleHoy} proximos={cumpleProximos} verTodos={verTodosCumple} onVerTodos={() => setVerTodosCumple(v => !v)} />
             </aside>
