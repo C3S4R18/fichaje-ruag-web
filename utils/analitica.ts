@@ -237,3 +237,86 @@ export function histogramaLlegadas(minutos: number[], limite: number, tramosAnte
   for (const x of minutos) bins[Math.max(0, Math.min(bins.length - 1, Math.floor((x - inicio) / 5)))].n++
   return { inicio, bins }
 }
+
+// ─── Calendario del trabajador (PWA; la app Android usa la misma regla) ──────────────────────────
+// Un día: si marcó, manda la marca (el primer ingreso decide a tiempo/tarde); si no, descanso médico,
+// vacaciones o licencia; si no, feriado; si no y es laborable pasado desde su primer registro, falta.
+
+export type EstadoCal = 'P' | 'T' | 'F' | 'VAC' | 'DM' | 'LIC' | 'PER' | 'OTR' | 'FER'
+export type MarcaCal = { id?: string; fecha: string; hora_ingreso: string; hora_salida: string | null; estado_ingreso: string; notas?: string | null }
+/** Vacaciones o licencia que cubre un rango (tipo VAC, LIC, PER u OTR). */
+export type MotivoCal = { id: string; tipo: EstadoCal; etiqueta: string; desde: string; hasta: string; comentario?: string | null }
+export type DiaCal = {
+  fecha: string; estado: EstadoCal | null; presencias: MarcaCal[]; notaDescanso: string | null
+  minTarde: number | null; limite: number | null; sinSalida: boolean; jornadaMin: number | null
+  motivo: MotivoCal | null; feriado: string | null
+}
+export type ResumenCal = { puntual: number; tarde: number; minTarde: number; faltas: number; conMotivo: number; puntualidad: number | null; detalleMotivo: string }
+
+const MOTIVO_CORTO: Partial<Record<EstadoCal, string>> = { VAC: 'vacaciones', LIC: 'licencia', DM: 'descanso', PER: 'permiso', OTR: 'otro' }
+
+export function armarMes(o: {
+  anio: number; mes: number; hoy: string; tz: string; marcas: MarcaCal[]; motivos: MotivoCal[]
+  feriados: Record<string, string>; primerRegistro: string | null
+}): { dias: DiaCal[]; resumen: ResumenCal } {
+  const total = new Date(Date.UTC(o.anio, o.mes, 0)).getUTCDate()
+  const dias: DiaCal[] = []
+  for (let d = 1; d <= total; d++) {
+    const fecha = `${o.anio}-${String(o.mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+    const delDia = o.marcas.filter(m => m.fecha === fecha)
+    const presencias = delDia.filter(m => m.estado_ingreso === 'PUNTUAL' || m.estado_ingreso === 'TARDANZA')
+      .sort((a, b) => Date.parse(a.hora_ingreso) - Date.parse(b.hora_ingreso))
+    const descanso = delDia.find(m => m.estado_ingreso === 'DESCANSO MEDICO')
+    const motivo = o.motivos.find(m => m.desde <= fecha && fecha <= m.hasta) ?? null
+    const feriado = o.feriados[fecha] ?? null
+    const laborable = diaSemana(fecha) <= 5
+    const dia: DiaCal = { fecha, estado: null, presencias, notaDescanso: null, minTarde: null, limite: null, sinSalida: false, jornadaMin: null, motivo: null, feriado }
+    if (presencias.length) {
+      const primera = presencias[0]
+      dia.estado = primera.estado_ingreso === 'PUNTUAL' ? 'P' : 'T'
+      dia.limite = LIMITE[tipoLlegada(primera.notas)]
+      if (dia.estado === 'T' && dia.limite != null) dia.minTarde = Math.max(0, minutosLocales(primera.hora_ingreso, o.tz) - dia.limite)
+      const cerradas = presencias.filter(p => p.hora_salida)
+      dia.jornadaMin = cerradas.length ? cerradas.reduce((s, p) => s + Math.round((Date.parse(p.hora_salida!) - Date.parse(p.hora_ingreso)) / 60000), 0) : null
+      dia.sinSalida = fecha < o.hoy && presencias.some(p => !p.hora_salida)
+    } else if (descanso) {
+      dia.estado = 'DM'
+      dia.notaDescanso = descanso.notas ?? null
+    } else if (motivo) {
+      dia.estado = motivo.tipo
+      dia.motivo = motivo
+    } else if (feriado != null) {
+      dia.estado = 'FER'
+    } else if (delDia.some(m => m.estado_ingreso === 'INASISTENCIA')
+      || (laborable && fecha < o.hoy && o.primerRegistro != null && fecha >= o.primerRegistro)) {
+      dia.estado = 'F'
+    }
+    dias.push(dia)
+  }
+  const cuenta = (e: EstadoCal) => dias.filter(d => d.estado === e).length
+  const conMotivo = dias.filter(d => d.estado && MOTIVO_CORTO[d.estado] && diaSemana(d.fecha) <= 5)
+  const porTipo = new Map<string, number>()
+  for (const d of conMotivo) porTipo.set(MOTIVO_CORTO[d.estado!]!, (porTipo.get(MOTIVO_CORTO[d.estado!]!) ?? 0) + 1)
+  const puntual = cuenta('P'), tarde = cuenta('T')
+  return {
+    dias,
+    resumen: {
+      puntual, tarde, faltas: cuenta('F'), conMotivo: conMotivo.length, puntualidad: pct(puntual, puntual + tarde),
+      minTarde: dias.reduce((s, d) => s + (d.minTarde ?? 0), 0),
+      detalleMotivo: [...porTipo].sort((a, b) => b[1] - a[1]).map(([t, n]) => `${n} ${t}`).join(' · '),
+    },
+  }
+}
+
+/** «Día por día»: más reciente primero; los días seguidos con el mismo motivo van en una sola fila. */
+export function filasMes(dias: DiaCal[], hoy: string): DiaCal[][] {
+  const filas: DiaCal[][] = []
+  for (const d of dias) {
+    if (!d.estado || d.fecha > hoy) continue
+    const ult = filas[filas.length - 1]
+    const previo = ult?.[ult.length - 1]
+    if (d.motivo && previo?.motivo?.id === d.motivo.id && sumarDias(previo.fecha, 1) === d.fecha) ult.push(d)
+    else filas.push([d])
+  }
+  return filas.reverse()
+}

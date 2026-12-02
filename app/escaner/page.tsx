@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import {
-  MapPin, AlertTriangle, Loader2, LogOut, History,
+  MapPin, Loader2, LogOut, History,
   Edit2, Edit3, X, Trophy, Lock, Map, Calendar, ChevronLeft,
   ChevronRight, ChevronDown, CheckCircle2, HardHat, Store, Moon, Star,
   PlaneTakeoff, Phone, RefreshCw, Wallet, Menu, Cloud,
@@ -11,7 +11,7 @@ import {
   Cake, Gift, PartyPopper, UserCog, Hourglass, Compass, Megaphone, Headset,
   MessageCircle, LocateFixed, Timer, Sun, Flame,
   Zap, Medal, Crown, Check, ScanFace, WifiOff, Clock, IdCard, Palmtree, CalendarDays,
-  Fingerprint, ShieldCheck, Sparkles, ArrowLeft,
+  Fingerprint, ShieldCheck, Sparkles, ArrowLeft, AlarmClockCheck, Tag,
 } from 'lucide-react'
 import { format, parseISO, differenceInDays } from 'date-fns'
 import { es } from 'date-fns/locale'
@@ -24,6 +24,8 @@ import { activateDeviceSession, clearWorkerSession, hasDeviceSessionToken, isCur
 import { ensureBirthdayPush, pushSupported } from '@/utils/push'
 import LottiePlayer from '@/components/LottiePlayer'
 import CalendarPicker from '@/components/CalendarPicker'
+import CalendarioMes from '@/components/CalendarioMes'
+import { armarMes, type DiaCal, type MarcaCal, type MotivoCal, type ResumenCal } from '@/utils/analitica'
 import OnboardingTour from '@/components/OnboardingTour'
 import PatriaFotocheckOverlay, { isFiestasPatriasMonth } from '@/components/PatriaFotocheckOverlay'
 import CompanyPickerModal, { type CompanyCode } from '@/components/CompanyPickerModal'
@@ -92,11 +94,6 @@ interface VacacionSolicitud {
   saldo_despues: number | null
   created_at: string | null
 }
-interface VacationCalendarDay {
-  fecha: string
-  solicitudes: VacacionSolicitud[]
-}
-
 const VACATION_MONTH_KEYS = [
   'gozados_ene',
   'gozados_feb',
@@ -427,20 +424,6 @@ const formatDateTimeLabel = (value?: string | null) => {
     }).format(new Date(value))
   } catch {
     return value
-  }
-}
-
-const formatTimeLima = (value?: string | null) => {
-  if (!value) return '--:--'
-  try {
-    return new Intl.DateTimeFormat('es-PE', {
-      timeZone: LIMA_TZ,
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    }).format(new Date(value))
-  } catch {
-    return '--:--'
   }
 }
 
@@ -1320,12 +1303,11 @@ export default function EscanerWeb() {
   const [horaSeleccionada, setHoraSeleccionada] = useState<number | null>(null)
 
   // Calendar
-  const [historialMes, setHistorialMes]   = useState<Asistencia[]>([])
-  const [feriadosMes, setFeriadosMes]     = useState<Set<string>>(new Set())
+  const [mesCal, setMesCal]               = useState<{ dias: DiaCal[]; resumen: ResumenCal } | null>(null)
   const [targetDate, setTargetDate]       = useState(new Date())
-  const [selectedDay, setSelectedDay]     = useState<Asistencia | null>(null)
-  const [selectedVacationDay, setSelectedVacationDay] = useState<VacationCalendarDay | null>(null)
   const [loadingCal, setLoadingCal]       = useState(false)
+  const [calError, setCalError]           = useState(false)
+  const [calIntento, setCalIntento]       = useState(0)
 
   // Vacations
   const [vacacionesSaldo, setVacacionesSaldo] = useState<VacacionesSaldo | null>(null)
@@ -1455,13 +1437,6 @@ export default function EscanerWeb() {
       if (withLoader) setLoadingVacaciones(false)
     }
   }
-
-  const getApprovedVacationRequestsForDay = (dateKey: string) =>
-    vacacionesSolicitudes.filter((item) =>
-      normalizeStatus(item.estado) === 'aprobada' &&
-      item.fecha_inicio <= dateKey &&
-      item.fecha_fin >= dateKey
-    )
 
   const handleSolicitarVacaciones = async () => {
     if (!perfil) return
@@ -1725,32 +1700,48 @@ export default function EscanerWeb() {
     }
   }, [perfil?.dni])
 
-  // FIX: Calendario recarga por mes al cambiar targetDate
+  // Calendario: marcas, vacaciones, licencias y feriados del mes (misma regla que «Esta semana»).
   useEffect(() => {
     if (!showCalendar || !perfil) return
+    let vivo = true
     const fetchMes = async () => {
-      setLoadingCal(true)
-      const y  = targetDate.getFullYear()
-      const m  = targetDate.getMonth()
-      const ld = new Date(y, m + 1, 0).getDate()
+      setLoadingCal(true); setCalError(false)
+      const y = targetDate.getFullYear()
+      const m = targetDate.getMonth()
       const from = `${y}-${String(m + 1).padStart(2, '0')}-01`
-      const to   = `${y}-${String(m + 1).padStart(2, '0')}-${String(ld).padStart(2, '0')}`
-
-      const [{ data }, feriadosRes] = await Promise.all([
-        supabase.from('registro_asistencias')
-          .select('id, fecha, hora_ingreso, estado_ingreso, hora_salida, notas')
-          .eq('dni', perfil.dni)
-          .gte('fecha', from).lte('fecha', to)
-          .order('fecha', { ascending: false }),
-        fetch(`/api/feriados?from=${from}&to=${to}`).then(r => r.ok ? r.json() : { feriados: [] }).catch(() => ({ feriados: [] })),
-      ])
-
-      setHistorialMes((data || []) as Asistencia[])
-      setFeriadosMes(new Set(((feriadosRes.feriados ?? []) as any[]).map((f: any) => String(f.fecha))))
-      setLoadingCal(false)
+      const to = `${y}-${String(m + 1).padStart(2, '0')}-${String(new Date(y, m + 1, 0).getDate()).padStart(2, '0')}`
+      try {
+        const [marcasR, vacR, licR, primeroR, feriadosRes] = await Promise.all([
+          supabase.from('registro_asistencias').select('id, fecha, hora_ingreso, estado_ingreso, hora_salida, notas')
+            .eq('dni', perfil.dni).gte('fecha', from).lte('fecha', to),
+          supabase.from('vacaciones_solicitudes').select('id, fecha_inicio, fecha_fin, comentario')
+            .eq('dni', perfil.dni).eq('estado', 'aprobada').lte('fecha_inicio', to).gte('fecha_fin', from),
+          supabase.from('licencias').select('id, tipo, fecha_inicio, fecha_fin, comentario')
+            .eq('dni', perfil.dni).lte('fecha_inicio', to).gte('fecha_fin', from),
+          supabase.from('registro_asistencias').select('fecha').eq('dni', perfil.dni).order('hora_ingreso', { ascending: true }).limit(1).maybeSingle(),
+          fetch(`/api/feriados?from=${from}&to=${to}`).then(r => r.ok ? r.json() : { feriados: [] }).catch(() => ({ feriados: [] })),
+        ])
+        if (marcasR.error) throw marcasR.error
+        if (!vivo) return
+        const sinTextoAuto = (c?: string | null) => (c && !/^(registro manual rrhh|actualizado por rrhh)$/i.test(c.trim()) ? c : null)
+        const motivos: MotivoCal[] = [
+          ...(vacR.data ?? []).map((v): MotivoCal => ({ id: `v${v.id}`, tipo: 'VAC', etiqueta: 'Vacaciones', desde: v.fecha_inicio, hasta: v.fecha_fin, comentario: sinTextoAuto(v.comentario) })),
+          ...(licR.data ?? []).map((l): MotivoCal => ({
+            id: `l${l.id}`, tipo: l.tipo === 'PERMISO' ? 'PER' : l.tipo === 'OTRO' ? 'OTR' : 'LIC', desde: l.fecha_inicio, hasta: l.fecha_fin, comentario: l.comentario,
+            etiqueta: l.tipo === 'LICENCIA_CON_GOCE' ? 'Licencia con goce' : l.tipo === 'LICENCIA_SIN_GOCE' ? 'Licencia sin goce' : l.tipo === 'PERMISO' ? 'Permiso' : 'Otro motivo',
+          })),
+        ]
+        const feriados = Object.fromEntries(((feriadosRes.feriados ?? []) as { fecha: string; motivo?: string }[]).map(f => [String(f.fecha), String(f.motivo ?? '')]))
+        setMesCal(armarMes({ anio: y, mes: m + 1, hoy: countryDateKey(perfil.pais), tz: timezoneOf(perfil.pais), marcas: (marcasR.data ?? []) as MarcaCal[], motivos, feriados, primerRegistro: primeroR.data?.fecha ?? null }))
+      } catch {
+        if (vivo) setCalError(true)
+      } finally {
+        if (vivo) setLoadingCal(false)
+      }
     }
     fetchMes()
-  }, [showCalendar, targetDate, perfil])
+    return () => { vivo = false }
+  }, [showCalendar, targetDate, perfil, calIntento])
 
   useEffect(() => {
     if (!showVacations || !perfil) return
@@ -2223,112 +2214,6 @@ export default function EscanerWeb() {
     } finally {
       setSavingProfile(false)
     }
-  }
-
-  // ── Calendar grid ──────────────────────────────────────────────────────────
-
-  const renderCalendario = () => {
-    const y  = targetDate.getFullYear()
-    const mo = targetDate.getMonth()
-    const total = new Date(y, mo + 1, 0).getDate()
-    const fDay  = new Date(y, mo, 1).getDay()
-    const blanks = fDay === 0 ? 6 : fDay - 1
-    const todayStr = format(new Date(), 'yyyy-MM-dd')
-
-    let countPuntual = 0, countTardanza = 0, countVacaciones = 0
-    for (let d = 1; d <= total; d++) {
-      const ds = `${y}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-      const e = historialMes.find(x => x.fecha === ds)
-      if (getApprovedVacationRequestsForDay(ds).length > 0) countVacaciones++
-      else if (e?.estado_ingreso === 'PUNTUAL') countPuntual++
-      else if (e?.estado_ingreso === 'TARDANZA') countTardanza++
-    }
-
-    const stats: [string, number, string, string][] = [
-      ['Puntual', countPuntual, 'var(--green)', 'var(--green-light)'],
-      ['Tardanza', countTardanza, 'var(--red)', 'var(--red-light)'],
-      ['Vacaciones', countVacaciones, 'var(--blue)', 'var(--blue-light)'],
-    ]
-
-    return (
-      <div>
-        {/* Resumen del mes */}
-        <div className="grid grid-cols-3 gap-2.5 mb-5">
-          {stats.map(([label, value, color, bg], i) => (
-            <motion.div
-              key={label}
-              className="rounded-2xl p-3 border text-center relative overflow-hidden"
-              style={{ background: bg, borderColor: 'var(--border)' }}
-              initial={{ opacity: 0, y: 12, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ delay: i * 0.06, type: 'spring', stiffness: 320, damping: 24 }}
-            >
-              <p className="text-2xl font-bold leading-none" style={{ color, fontFamily: 'Sora, sans-serif' }}>{value}</p>
-              <p className="text-[10px] font-bold uppercase tracking-wider mt-1.5" style={{ color }}>{label}</p>
-            </motion.div>
-          ))}
-        </div>
-
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={`${y}-${mo}`}
-            className="grid grid-cols-7 gap-1.5"
-            initial={{ opacity: 0, x: 24 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -24 }}
-            transition={{ duration: 0.28, ease: [0.34, 1.1, 0.64, 1] }}
-          >
-            {['L','M','M','J','V','S','D'].map((d, i) => (
-              <div key={i} className="text-center text-[11px] font-bold pb-2 uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>{d}</div>
-            ))}
-            {Array.from({ length: blanks }, (_, i) => <div key={`b${i}`} className="aspect-square" />)}
-            {Array.from({ length: total }, (_, i) => {
-              const day  = i + 1
-              const dStr = `${y}-${String(mo + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-              const e    = historialMes.find(x => x.fecha === dStr)
-              const vacationRequests = getApprovedVacationRequestsForDay(dStr)
-              const hasVacation = vacationRequests.length > 0
-              const isPuntual  = e?.estado_ingreso === 'PUNTUAL'
-              const isTardanza = e?.estado_ingreso === 'TARDANZA'
-              const isFeriado  = feriadosMes.has(dStr) && !e && !hasVacation
-              const isInteractive = Boolean(e) || hasVacation
-              const isToday = dStr === todayStr
-              const isFuture = dStr > todayStr
-              const dotColor = hasVacation ? 'var(--blue)' : isPuntual ? 'var(--green)' : isTardanza ? 'var(--red)' : isFeriado ? '#0D9488' : null
-
-              return (
-                <motion.button
-                  key={day}
-                  disabled={!isInteractive}
-                  onClick={() => {
-                    if (hasVacation) setSelectedVacationDay({ fecha: dStr, solicitudes: vacationRequests })
-                    else if (e) setSelectedDay(e)
-                  }}
-                  className="relative aspect-square rounded-2xl flex flex-col items-center justify-center text-sm font-bold border"
-                  style={{
-                    background: hasVacation ? 'var(--blue-light)' : isPuntual ? 'var(--green-light)' : isTardanza ? 'var(--red-light)' : isFeriado ? '#CCFBF1' : 'var(--surface-2)',
-                    borderColor: isToday ? 'var(--blue)' : hasVacation ? '#93C5FD' : isPuntual ? '#6EE7B7' : isTardanza ? '#FCA5A5' : isFeriado ? '#5EEAD4' : 'var(--border)',
-                    borderWidth: isToday ? 2 : 1,
-                    color: hasVacation ? 'var(--blue)' : isPuntual ? 'var(--green)' : isTardanza ? 'var(--red)' : isFeriado ? '#0F766E' : 'var(--text-3)',
-                    opacity: isFuture && !isInteractive && !isFeriado ? 0.35 : !isInteractive && !isFeriado ? 0.6 : 1,
-                    boxShadow: isToday ? '0 6px 18px rgba(79,70,229,0.22)' : 'none',
-                  }}
-                  initial={{ opacity: 0, scale: 0.5 }}
-                  animate={{ opacity: isFuture && !isInteractive ? 0.35 : 1, scale: 1 }}
-                  transition={{ delay: Math.min(0.15 + i * 0.012, 0.6), type: 'spring', stiffness: 420, damping: 26 }}
-                  whileHover={isInteractive ? { scale: 1.12, zIndex: 1 } : {}}
-                  whileTap={isInteractive ? { scale: 0.92 } : {}}
-                >
-                  <span className="leading-none">{day}</span>
-                  {dotColor && <span className="absolute bottom-1.5 w-1.5 h-1.5 rounded-full" style={{ background: dotColor }} />}
-                  {isToday && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border-2" style={{ background: 'var(--blue)', borderColor: 'var(--surface)' }} />}
-                </motion.button>
-              )
-            })}
-          </motion.div>
-        </AnimatePresence>
-      </div>
-    )
   }
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -2936,7 +2821,9 @@ export default function EscanerWeb() {
               <div className="flex items-center justify-between mb-4">
                 <div>
                   <p className="text-xl font-bold capitalize" style={{ color: 'var(--text-1)' }}>{format(targetDate, 'MMMM yyyy', { locale: es })}</p>
-                  <p className="text-xs" style={{ color: 'var(--text-2)' }}>Toca un día para ver el detalle</p>
+                  {targetDate.getFullYear() === new Date().getFullYear() && targetDate.getMonth() === new Date().getMonth()
+                    ? <p className="text-xs" style={{ color: 'var(--text-2)' }}>Toca un día para ver el detalle</p>
+                    : <button onClick={() => setTargetDate(new Date())} className="mt-1 h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-bold" style={{ background: 'var(--blue-light)', color: 'var(--blue)' }}><Calendar size={13} /> Volver a este mes</button>}
                 </div>
                 <div className="flex gap-2">
                   <button onClick={() => setTargetDate(new Date(targetDate.getFullYear(), targetDate.getMonth() - 1))}
@@ -2963,25 +2850,19 @@ export default function EscanerWeb() {
                 <div className="flex-1 flex items-center justify-center py-12">
                   <Loader2 className="animate-spin" size={36} style={{ color: 'var(--blue)' }} />
                 </div>
-              ) : (
-                <div className="overflow-y-auto scrollbar-hide flex-1">
-                  {renderCalendario()}
-                  <div className="flex justify-center gap-5 mt-6 p-4 rounded-2xl" style={{ background: 'var(--surface-2)', border: '1.5px solid var(--border)' }}>
-                    <div className="flex items-center gap-2">
-                      <div className="w-3 h-3 rounded-full" style={{ background: 'var(--green)', boxShadow: '0 0 8px rgba(5,150,105,0.5)' }} />
-                      <span className="text-xs font-semibold" style={{ color: 'var(--text-2)' }}>Puntual</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div className="w-3 h-3 rounded-full" style={{ background: 'var(--red)', boxShadow: '0 0 8px rgba(220,38,38,0.4)' }} />
-                      <span className="text-xs font-semibold" style={{ color: 'var(--text-2)' }}>Tardanza</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div className="w-3 h-3 rounded-full" style={{ background: 'var(--blue)', boxShadow: '0 0 8px rgba(37,99,235,0.38)' }} />
-                      <span className="text-xs font-semibold" style={{ color: 'var(--text-2)' }}>Vacaciones</span>
-                    </div>
-                  </div>
+              ) : calError ? (
+                <div className="rounded-3xl border p-6 flex flex-col items-center gap-2 text-center" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+                  <span className="w-[52px] h-[52px] rounded-2xl flex items-center justify-center" style={{ background: '#FFFBEB', color: '#B45309' }}><WifiOff size={24} /></span>
+                  <p className="font-extrabold" style={{ color: 'var(--text-1)' }}>No se pudo cargar el mes</p>
+                  <p className="text-[13px]" style={{ color: 'var(--text-3)' }}>Revisa tu conexión.</p>
+                  <button onClick={() => setCalIntento(n => n + 1)} className="mt-1 h-11 px-5 rounded-2xl text-sm font-bold text-white" style={{ background: 'var(--blue)' }}>Reintentar</button>
                 </div>
-              )}
+              ) : mesCal && perfil ? (
+                <div className="overflow-y-auto scrollbar-hide flex-1 pb-2">
+                  <CalendarioMes dias={mesCal.dias} resumen={mesCal.resumen} hoy={countryDateKey(perfil.pais)} tz={timezoneOf(perfil.pais)}
+                    mesClave={`${targetDate.getFullYear()}-${targetDate.getMonth()}`} />
+                </div>
+              ) : null}
             </motion.div>
           </motion.div>
         )}
@@ -3184,63 +3065,6 @@ export default function EscanerWeb() {
                     </div>
                   </div>
                 )}
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {selectedVacationDay && (
-          <motion.div className="fixed inset-0 z-[60] flex items-center justify-center p-5"
-            style={{ background: 'rgba(30,27,75,0.5)', backdropFilter: 'blur(12px)' }}
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            onClick={() => setSelectedVacationDay(null)}>
-            <motion.div
-              className="w-full max-w-sm rounded-3xl p-7 relative overflow-hidden"
-              style={{ background: 'var(--surface)', boxShadow: 'var(--shadow-lg)', border: '1.5px solid var(--border)' }}
-              initial={{ scale: 0.9, y: 16 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.9, y: 16 }}
-              transition={{ type: 'spring', stiffness: 450, damping: 30 }}
-              onClick={e => e.stopPropagation()}
-            >
-              <div className="flex flex-col items-center text-center relative z-10">
-                <div className="w-16 h-16 rounded-full flex items-center justify-center mb-4" style={{ background: 'var(--blue-light)' }}>
-                  <PlaneTakeoff size={32} style={{ color: 'var(--blue)' }} />
-                </div>
-                <h3 className="text-2xl font-bold capitalize" style={{ color: 'var(--text-1)', fontFamily: 'Sora, sans-serif' }}>
-                  {format(parseISO(selectedVacationDay.fecha), "EEEE dd", { locale: es })}
-                </h3>
-                <p className="text-sm font-medium capitalize mt-0.5" style={{ color: 'var(--text-3)' }}>
-                  {format(parseISO(selectedVacationDay.fecha), "MMMM yyyy", { locale: es })}
-                </p>
-                <span className="mt-3 px-4 py-1.5 rounded-lg text-xs font-bold tracking-wider uppercase"
-                  style={{ background: 'var(--blue-light)', color: 'var(--blue)', border: '1.5px solid #93C5FD' }}>
-                  Vacaciones aprobadas
-                </span>
-                <div className="w-full mt-6 space-y-3">
-                  {selectedVacationDay.solicitudes.map((item) => (
-                    <div key={item.id} className="rounded-2xl p-4 text-left"
-                      style={{ background: 'var(--surface-2)', border: '1.5px solid var(--border)' }}>
-                      <p className="text-sm font-bold" style={{ color: 'var(--text-1)' }}>
-                        {formatVacationRangeLabel(item.fecha_inicio, item.fecha_fin)}
-                      </p>
-                      <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>
-                        {num(item.dias_solicitados)} dia(s) aprobados
-                      </p>
-                      {item.comentario && (
-                        <p className="text-sm mt-3 leading-relaxed" style={{ color: 'var(--text-2)' }}>
-                          {item.comentario}
-                        </p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <motion.button onClick={() => setSelectedVacationDay(null)}
-                  className="w-full mt-6 py-4 rounded-2xl font-bold text-sm"
-                  style={{ background: 'var(--surface-2)', color: 'var(--text-2)', border: '1.5px solid var(--border)' }}
-                  whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
-                  Cerrar
-                </motion.button>
               </div>
             </motion.div>
           </motion.div>
@@ -3506,79 +3330,6 @@ export default function EscanerWeb() {
         />
       </AnimatePresence>
 
-      <AnimatePresence>
-        {selectedDay && (
-          <motion.div className="fixed inset-0 z-[60] flex items-center justify-center p-5"
-            style={{ background: 'rgba(30,27,75,0.5)', backdropFilter: 'blur(12px)' }}
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            onClick={() => setSelectedDay(null)}>
-            <motion.div
-              className="w-full max-w-sm rounded-3xl p-7 relative overflow-hidden"
-              style={{ background: 'var(--surface)', boxShadow: 'var(--shadow-lg)', border: '1.5px solid var(--border)' }}
-              initial={{ scale: 0.9, y: 16 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.9, y: 16 }}
-              transition={{ type: 'spring', stiffness: 450, damping: 30 }}
-              onClick={e => e.stopPropagation()}
-            >
-              {/* Color header */}
-              <div className="absolute top-0 left-0 right-0 h-24 opacity-40"
-                style={{ background: `linear-gradient(to bottom, ${selectedDay.estado_ingreso === 'PUNTUAL' ? 'rgba(5,150,105,0.2)' : 'rgba(220,38,38,0.2)'}, transparent)` }} />
-
-              <div className="flex flex-col items-center text-center relative z-10">
-                <div className="w-16 h-16 rounded-full flex items-center justify-center mb-4"
-                  style={{ background: selectedDay.estado_ingreso === 'PUNTUAL' ? 'var(--green-light)' : 'var(--red-light)' }}>
-                  {selectedDay.estado_ingreso === 'PUNTUAL'
-                    ? <CheckCircle2 size={36} style={{ color: 'var(--green)' }} />
-                    : <AlertTriangle size={36} style={{ color: 'var(--red)' }} />}
-                </div>
-
-                <h3 className="text-2xl font-bold capitalize" style={{ color: 'var(--text-1)', fontFamily: 'Sora, sans-serif' }}>
-                  {selectedDay.fecha ? format(parseISO(selectedDay.fecha), "EEEE dd", { locale: es }) : '—'}
-                </h3>
-                <p className="text-sm font-medium capitalize mt-0.5" style={{ color: 'var(--text-3)' }}>
-                  {selectedDay.fecha ? format(parseISO(selectedDay.fecha), "MMMM yyyy", { locale: es }) : ''}
-                </p>
-
-                <span className="mt-3 px-4 py-1.5 rounded-lg text-xs font-bold tracking-wider uppercase"
-                  style={{
-                    background: selectedDay.estado_ingreso === 'PUNTUAL' ? 'var(--green-light)' : 'var(--red-light)',
-                    color: selectedDay.estado_ingreso === 'PUNTUAL' ? 'var(--green)' : 'var(--red)',
-                    border: `1.5px solid ${selectedDay.estado_ingreso === 'PUNTUAL' ? '#6EE7B7' : '#FCA5A5'}`,
-                  }}>
-                  {selectedDay.estado_ingreso}
-                </span>
-
-                <div className="w-full flex gap-3 mt-6">
-                  {[
-                    { label: 'INGRESO', time: formatTimeLima(selectedDay.hora_ingreso) },
-                    { label: 'SALIDA',  time: formatTimeLima(selectedDay.hora_salida) },
-                  ].map(({ label, time }) => (
-                    <div key={label} className="flex-1 rounded-2xl p-4 text-center"
-                      style={{ background: 'var(--surface-2)', border: '1.5px solid var(--border)' }}>
-                      <p className="text-[10px] font-bold uppercase tracking-widest mb-1" style={{ color: 'var(--text-3)' }}>{label}</p>
-                      <p className="font-bold text-lg" style={{ color: 'var(--text-1)', fontFamily: 'Sora, sans-serif' }}>{time}</p>
-                    </div>
-                  ))}
-                </div>
-
-                {selectedDay.notas && (
-                  <div className="w-full mt-4 p-4 rounded-2xl text-left" style={{ background: 'var(--surface-2)', border: '1.5px solid var(--border)' }}>
-                    <p className="text-xs font-bold uppercase tracking-wider mb-2" style={{ color: 'var(--text-3)' }}>Notas</p>
-                    <p className="text-sm font-medium leading-relaxed whitespace-pre-line" style={{ color: 'var(--text-2)' }}>{selectedDay.notas}</p>
-                  </div>
-                )}
-
-                <motion.button onClick={() => setSelectedDay(null)}
-                  className="w-full mt-6 py-4 rounded-2xl font-bold text-sm"
-                  style={{ background: 'var(--surface-2)', color: 'var(--text-2)', border: '1.5px solid var(--border)' }}
-                  whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
-                  Cerrar
-                </motion.button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {/* ── Logros (Bottom Sheet) ─────────────────────────────────────────── */}
       <AnimatePresence>
         {showLogros && (
@@ -3716,7 +3467,7 @@ export default function EscanerWeb() {
 
 // ── Inicio (dashboard) ──────────────────────────────────────────────────────
 
-type EstadoDia = 'puntual' | 'tardanza' | 'falta' | 'vacaciones' | 'feriado' | 'hoy' | 'futuro' | 'vacio'
+type EstadoDia = 'puntual' | 'tardanza' | 'falta' | 'vacaciones' | 'licencia' | 'permiso' | 'otro' | 'feriado' | 'hoy' | 'futuro' | 'vacio'
 type DiaSemana = { letra: string; fecha: string; estado: EstadoDia; hora?: string }
 type Proximo = { titulo: string; detalle: string; cumple: boolean; dias: number }
 
@@ -3741,19 +3492,21 @@ const cargarFeriadosApi = async (desde: string, hasta: string): Promise<{ fecha:
     .then((j) => j.feriados ?? [])
     .catch(() => [])
 
-// Misma regla que el Historial: falta = día laboral pasado sin marca, sin vacaciones ni feriado, desde el primer registro.
+// Misma regla que el Historial: falta = día laboral pasado sin marca, sin vacaciones, licencia ni feriado, desde el primer registro.
 async function cargarSemana(dni: string, pais?: string | null): Promise<DiaSemana[]> {
   const hoy = countryDateKey(pais)
   const lunes = sumarDias(hoy, -((new Date(`${hoy}T12:00:00Z`).getUTCDay() + 6) % 7))
   const dias = [0, 1, 2, 3, 4].map((i) => sumarDias(lunes, i))
-  const [marcasR, primeroR, vacR, feriados] = await Promise.all([
+  const [marcasR, primeroR, vacR, feriados, licR] = await Promise.all([
     supabase.from('registro_asistencias').select('fecha, hora_ingreso, estado_ingreso')
       .eq('dni', dni).gte('fecha', dias[0]).lte('fecha', dias[4]).order('hora_ingreso', { ascending: true }),
     supabase.from('registro_asistencias').select('fecha').eq('dni', dni).order('hora_ingreso', { ascending: true }).limit(1).maybeSingle(),
     supabase.from('vacaciones_solicitudes').select('fecha_inicio, fecha_fin')
       .eq('dni', dni).eq('estado', 'aprobada').lte('fecha_inicio', dias[4]).gte('fecha_fin', dias[0]),
     cargarFeriadosApi(dias[0], dias[4]),
+    supabase.from('licencias').select('tipo, fecha_inicio, fecha_fin').eq('dni', dni).lte('fecha_inicio', dias[4]).gte('fecha_fin', dias[0]),
   ])
+  const licencias = licR.data ?? [] // si falla, esos días se ven como antes
   if (marcasR.error) throw marcasR.error
   const marcas = marcasR.data ?? []
   const primero: string | null = primeroR.data?.fecha ?? null
@@ -3766,6 +3519,8 @@ async function cargarSemana(dni: string, pais?: string | null): Promise<DiaSeman
     if (m?.estado_ingreso === 'INASISTENCIA') return { letra, fecha, estado: 'falta' }
     if (m) return { letra, fecha, estado: m.estado_ingreso === 'TARDANZA' ? 'tardanza' : 'puntual', hora: horaCorta(m.hora_ingreso, pais) }
     if (vacaciones.some((v) => v.fecha_inicio <= fecha && v.fecha_fin >= fecha)) return { letra, fecha, estado: 'vacaciones' }
+    const lic = licencias.find((l) => l.fecha_inicio <= fecha && l.fecha_fin >= fecha)
+    if (lic) return { letra, fecha, estado: lic.tipo === 'PERMISO' ? 'permiso' : lic.tipo === 'OTRO' ? 'otro' : 'licencia' }
     if (feriadosSet.has(fecha)) return { letra, fecha, estado: 'feriado' }
     if (fecha === hoy) return { letra, fecha, estado: 'hoy' }
     if (fecha > hoy) return { letra, fecha, estado: 'futuro' }
@@ -4037,6 +3792,9 @@ const ESTILO_DIA: Record<EstadoDia, { bg: string; borde?: string; color: string;
   tardanza: { bg: 'var(--amber-light)', color: '#B45309', desc: 'Tardanza' },
   falta: { bg: '#FEF2F2', color: '#B91C1C', etiqueta: 'Falta', desc: 'Falta' },
   vacaciones: { bg: '#F5F3FF', color: '#6D28D9', etiqueta: 'Vacac.', desc: 'Vacaciones' },
+  licencia: { bg: '#EEF2FF', color: '#4338CA', etiqueta: 'Licenc.', desc: 'Licencia' },
+  permiso: { bg: '#FDF2F8', color: '#BE185D', etiqueta: 'Permiso', desc: 'Permiso' },
+  otro: { bg: '#F1F5F9', color: '#475569', etiqueta: 'Otro', desc: 'Otro motivo' },
   feriado: { bg: 'var(--surface-2)', color: 'var(--text-2)', etiqueta: 'Feriado', desc: 'Feriado' },
   hoy: { bg: 'var(--surface)', borde: '2px solid #93C5FD', color: 'var(--blue)', etiqueta: 'Hoy', desc: 'Hoy, sin marca todavía' },
   futuro: { bg: 'var(--surface)', borde: '1px solid var(--border)', color: TEXTO_DETALLE, etiqueta: '', desc: 'Pendiente' },
@@ -4060,6 +3818,9 @@ function SemanaCard({ dias, isOnline, onVerHistorial }: { dias: DiaSemana[] | nu
             : d.estado === 'tardanza' ? <Clock size={18} strokeWidth={2.2} />
             : d.estado === 'falta' ? <X size={18} strokeWidth={2.5} />
             : d.estado === 'vacaciones' ? <PlaneTakeoff size={18} />
+            : d.estado === 'licencia' ? <IdCard size={18} />
+            : d.estado === 'permiso' ? <AlarmClockCheck size={18} />
+            : d.estado === 'otro' ? <Tag size={18} />
             : d.estado === 'feriado' ? <CalendarDays size={18} />
             : d.estado === 'hoy' ? <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--blue)' }} />
             : null

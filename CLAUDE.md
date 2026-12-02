@@ -25,6 +25,10 @@ Next.js 16 / React 19 / Tailwind v4 / framer-motion / anime.js, desplegado en Ve
 - **Fotocheck** (VISTA 2, `verFotocheck`): credencial sin botones de salida, franja `.holo-strip` (en `globals.css`, quieta con `prefers-reduced-motion`) con la hora en segundos (`validoHoy`).
 - **Menú lateral**: sale por la izquierda (`drawerX` negativo; arrastrar a la derecha abre), cabecera clara, opciones con color, Soporte/RRHH fijos abajo.
 - Mismas reglas que Android: faltas como el Historial, ranking = llegadas de oficina hoy (Lima), vacaciones con `derivedVacationBalances`, feriados por `/api/feriados` (la tabla `sys_doc_cache` no es legible con la llave anónima).
+- **Licencias** (tabla `licencias`, las registra RRHH): «Esta semana» las muestra (Licencia / Permiso / Otro) y no son falta.
+- **Calendario moderno** (dic 2026, lienzo «Calendario moderno: app Android y PWA»), `components/CalendarioMes.tsx`; cálculo puro `armarMes` / `filasMes` en `utils/analitica.ts` (prueba `node scripts/calendario-check.mjs`; la app Android tiene la misma regla en `data/Calendario.kt` con `CalendarioTest`).
+  - Día: manda la marca (primer ingreso decide a tiempo/tarde; minutos tarde desde 9:05 oficina/externo, 7:35 obra, nocturno sin límite); si no, descanso médico, vacaciones aprobadas o licencia; si no, feriado; si no, falta en laborables pasados desde su primer registro.
+  - Resumen (puntualidad %, A tiempo, Tarde con minutos, Falta, Con motivo), grilla con ícono por estado (punto ámbar = sin salida, anillo = hoy), leyenda solo con lo del mes, «Día por día» (rangos juntos) y detalle que sube desde abajo. «Volver a este mes» fuera del mes actual; error con Reintentar.
 
 ## Panel RRHH
 
