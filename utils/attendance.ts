@@ -119,11 +119,26 @@ export async function loadHiddenAbsenceKeys(fromKey: string, toKey: string): Pro
   return new Set((payload.keys ?? []).map((item: any) => String(item)))
 }
 
+/** Claves `fecha::dni` cubiertas por licencias o permisos entre dos fechas (no cuentan como falta). */
+export async function loadLicenciaKeys(fromKey: string, toKey: string): Promise<Set<string>> {
+  const { data, error } = await supabase.from('licencias').select('dni, fecha_inicio, fecha_fin')
+    .lte('fecha_inicio', toKey).gte('fecha_fin', fromKey)
+  if (error) throw error
+  const keys = new Set<string>()
+  for (const r of data ?? []) {
+    const desde = String(r.fecha_inicio) < fromKey ? fromKey : String(r.fecha_inicio)
+    const hasta = String(r.fecha_fin) > toKey ? toKey : String(r.fecha_fin)
+    for (const d of dateKeysBetween(desde, hasta)) keys.add(`${d}::${r.dni}`)
+  }
+  return keys
+}
+
 export async function loadAttendanceRangeDataset(fromKey: string, toKey: string): Promise<AsistenciaRecord[]> {
   const todayLima = getLimaDateKey()
-  const [holidayKeys, hiddenAbsenceKeys] = await Promise.all([
+  const [holidayKeys, hiddenAbsenceKeys, licenciaKeys] = await Promise.all([
     loadHolidayKeys(fromKey, toKey),
     loadHiddenAbsenceKeys(fromKey, toKey).catch(() => new Set<string>()),
+    loadLicenciaKeys(fromKey, toKey).catch(() => new Set<string>()),
   ])
   const [recordsRes, perfilesRes, vacacionesRes] = await Promise.all([
     supabase.from('registro_asistencias').select('*').gte('fecha', fromKey).lte('fecha', toKey),
@@ -146,7 +161,7 @@ export async function loadAttendanceRangeDataset(fromKey: string, toKey: string)
 
   const vacations = vacacionesRes.data ?? []
   const existingKeys = new Set(records.map((row) => `${row.fecha}::${row.dni}`))
-  const vacationKeys = new Set<string>()
+  const vacationKeys = new Set<string>(licenciaKeys) // licencias y permisos tampoco son falta
 
   vacations.forEach((row: any) => {
     for (const dateKey of dateKeysBetween(String(row.fecha_inicio), String(row.fecha_fin))) {

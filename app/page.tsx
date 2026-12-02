@@ -7,7 +7,9 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { format, isToday, subDays, addDays } from 'date-fns'
 import { es } from 'date-fns/locale'
 import Link from 'next/link'
-import { loadHiddenAbsenceKeys, loadHolidayKeys } from '@/utils/attendance'
+import { loadHiddenAbsenceKeys, loadHolidayKeys, loadLicenciaKeys } from '@/utils/attendance'
+import { ESTADOS_CON_MOTIVO, LICENCIA_TIPOS, quitarLicencia, rangoTexto, registrarDescansoMedico, vuelveEl, type TipoLicencia } from '@/utils/motivos'
+import PonerMotivo, { ICONO_ESTADO } from '@/components/PonerMotivo'
 import {
   CalendarDays, ChevronLeft, ChevronRight, CheckCircle2, AlertCircle,
   LogOut, UserPlus, Loader2, Search, FileSpreadsheet, SlidersHorizontal,
@@ -15,7 +17,7 @@ import {
   HardHat, Trash2, MessageSquareText, X, Sunrise, Sun, Sunset, MoonStar,
   Store, Moon, RefreshCw, Activity, BarChart3, TrendingUp, Trophy, Stethoscope,
   Cake, Gift, PartyPopper, Laptop, Building2, Clock, Info, Fingerprint, CalendarRange, ChevronDown,
-  Navigation, Inbox
+  Navigation, Inbox, Plus, ArrowRight
 } from 'lucide-react'
 import { Toaster, toast } from 'sonner'
 import LottiePlayer from '@/components/LottiePlayer'
@@ -340,8 +342,14 @@ const ESTADO_UI: Record<string, { label: string; cls: string; dot: string }> = {
   'DESCANSO MEDICO': { label: 'Descanso médico', dot: 'bg-fuchsia-500', cls: 'text-fuchsia-700 bg-fuchsia-50 dark:text-fuchsia-300 dark:bg-fuchsia-500/15' },
   VACACIONES:        { label: 'Vacaciones',      dot: 'bg-cyan-500',    cls: 'text-cyan-700 bg-cyan-50 dark:text-cyan-300 dark:bg-cyan-500/15' },
   FERIADO:           { label: 'Feriado',         dot: 'bg-teal-500',    cls: 'text-teal-700 bg-teal-50 dark:text-teal-300 dark:bg-teal-500/15' },
+  LICENCIA:          { label: 'Licencia',        dot: 'bg-indigo-500',  cls: 'text-indigo-700 bg-indigo-50 dark:text-indigo-300 dark:bg-indigo-500/15' },
+  PERMISO:           { label: 'Permiso',         dot: 'bg-amber-500',   cls: 'text-amber-700 bg-amber-50 dark:text-amber-300 dark:bg-amber-500/15' },
+  'OTRO MOTIVO':     { label: 'Otro motivo',     dot: 'bg-slate-500',   cls: 'text-slate-700 bg-slate-100 dark:text-slate-200 dark:bg-slate-800' },
   'SIN MARCAR':      { label: 'Sin marcar',      dot: 'bg-slate-400',   cls: 'text-slate-600 bg-slate-100 dark:text-slate-300 dark:bg-slate-800' },
 }
+
+// Para «3 vacaciones · 2 licencia · 1 descanso» en la tarjeta Con motivo.
+const MOTIVO_CORTO: Record<string, string> = { VACACIONES: 'vacaciones', 'DESCANSO MEDICO': 'descanso', LICENCIA: 'licencia', PERMISO: 'permiso', 'OTRO MOTIVO': 'otro', FERIADO: 'feriado' }
 
 const EMPRESA_DOT: Record<string, string> = { RUAG: '#16A34A', ARUG: '#2563EB', CG: '#D97706' }
 
@@ -502,7 +510,7 @@ function LiveClock({ sub }: { sub: string }) {
 // ─── Piezas del panel ─────────────────────────────────────────────────────────
 
 type Resumen = {
-  total: number; marcaron: number; puntual: number; tarde: number; otros: number; faltas: number; sinMarcar: number
+  total: number; marcaron: number; puntual: number; tarde: number; otros: number; detalleOtros: string; faltas: number; sinMarcar: number
   conSalida: number; abiertos: number; medianaTarde: string | null; porOrigen: Partial<Record<OrigenKey, number>>; manuales: number
 }
 
@@ -555,18 +563,18 @@ function KpiBand({ r, esHoy, onSinMarcar }: { r: Resumen; esHoy: boolean; onSinM
   const segmentos = [
     { n: r.puntual, c: 'bg-emerald-500', l: 'puntual', dot: 'text-emerald-500' },
     { n: r.tarde, c: 'bg-red-500', l: 'tarde', dot: 'text-red-500' },
-    { n: r.otros, c: 'bg-violet-400', l: 'justificados', dot: 'text-violet-400' },
+    { n: r.otros, c: 'bg-violet-400', l: 'con motivo', dot: 'text-violet-400' },
     ...(!esHoy ? [{ n: r.faltas, c: 'bg-orange-400', l: 'faltas', dot: 'text-orange-400' }] : []),
   ]
-  const chicas: { label: string; n: number; sub: string; color: string; onClick?: () => void }[] = [
+  const chicas: { label: string; n: number; sub: string; color: string; onClick?: () => void; dosLineas?: boolean }[] = [
     { label: 'Puntuales', n: r.puntual, sub: r.marcaron ? `${pct(r.puntual, r.marcaron)}% de los que marcaron` : 'Aún nadie marcó', color: 'bg-emerald-500' },
     { label: 'Tardanzas', n: r.tarde, sub: r.tarde ? `${pct(r.tarde, r.marcaron)}% · mediana ${r.medianaTarde}` : 'Nadie llegó tarde', color: 'bg-red-500' },
     { label: 'Con salida', n: r.conSalida, sub: r.abiertos ? `${r.abiertos} ${esHoy ? 'aún dentro' : 'sin salida'}` : 'Sin pendientes', color: 'bg-slate-500' },
     esHoy
-      ? { label: 'Sin marcar', n: r.sinMarcar, sub: r.sinMarcar ? 'Ver quiénes →' : 'Todos marcaron', color: 'bg-slate-300 dark:bg-slate-600', onClick: r.sinMarcar ? onSinMarcar : undefined }
+      ? { label: 'Sin marcar', n: r.sinMarcar, sub: r.sinMarcar ? 'sin motivo · Ver quiénes →' : r.otros ? 'Ver los que tienen motivo →' : 'Todos marcaron', color: 'bg-slate-300 dark:bg-slate-600', onClick: r.sinMarcar || r.otros ? onSinMarcar : undefined }
       : { label: 'Faltas', n: r.faltas, sub: r.faltas ? 'Sin justificar' : 'Nadie faltó', color: 'bg-orange-500' },
   ]
-  if (r.otros) chicas.push({ label: 'Justificados', n: r.otros, sub: 'Descanso, vacaciones o feriado', color: 'bg-violet-400' })
+  if (r.otros) chicas.push({ label: 'Con motivo', n: r.otros, sub: r.detalleOtros, color: 'bg-violet-400', onClick: esHoy ? onSinMarcar : undefined, dosLineas: true })
   const movil = [
     { l: 'Puntual', n: r.puntual, c: 'text-emerald-700 dark:text-emerald-400' }, { l: 'Tarde', n: r.tarde, c: 'text-red-700 dark:text-red-400' },
     { l: 'Salida', n: r.conSalida, c: 'text-slate-900 dark:text-white' }, esHoy ? { l: 'Sin marcar', n: r.sinMarcar, c: 'text-slate-500' } : { l: 'Faltas', n: r.faltas, c: 'text-orange-700 dark:text-orange-400' },
@@ -587,7 +595,7 @@ function KpiBand({ r, esHoy, onSinMarcar }: { r: Resumen; esHoy: boolean; onSinM
           {segmentos.map(sg => sg.n > 0 && <span key={sg.l} className={sg.c} style={{ width: `${(sg.n * 100) / Math.max(1, r.total)}%` }} />)}
         </div>
         <div className="hidden sm:flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
-          {segmentos.filter(sg => sg.n > 0 || sg.l !== 'justificados').map(sg => <span key={sg.l} className="whitespace-nowrap"><b className={sg.dot}>●</b> {sg.n} {sg.l}</span>)}
+          {segmentos.filter(sg => sg.n > 0 || sg.l !== 'con motivo').map(sg => <span key={sg.l} className="whitespace-nowrap"><b className={sg.dot}>●</b> {sg.n} {sg.l}</span>)}
           {esHoy && <span className="whitespace-nowrap"><b className="text-slate-400">○</b> {r.sinMarcar} sin marcar</span>}
         </div>
         <div className="grid grid-cols-4 gap-1 text-center sm:hidden pt-1">
@@ -601,7 +609,7 @@ function KpiBand({ r, esHoy, onSinMarcar }: { r: Resumen; esHoy: boolean; onSinM
           <>
             <span className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400"><span className={`w-2 h-2 rounded-[3px] ${c.color}`} />{c.label}</span>
             <span className="text-[28px] font-extrabold tracking-tight tabular-nums leading-none text-slate-900 dark:text-white">{c.n}</span>
-            <span className={`text-xs truncate ${c.onClick ? 'text-blue-600 dark:text-blue-400 font-semibold' : 'text-slate-500 dark:text-slate-400'}`}>{c.sub}</span>
+            <span className={`text-xs ${c.dosLineas ? 'line-clamp-2' : 'truncate'} ${c.onClick && !c.dosLineas ? 'text-blue-600 dark:text-blue-400 font-semibold' : 'text-slate-500 dark:text-slate-400'}`}>{c.sub}</span>
           </>
         )
         const cls = `${CARD} hidden sm:flex flex-col gap-1.5 px-[18px] py-4 min-w-0 text-left`
@@ -689,6 +697,7 @@ export default function AdminDashboard() {
   const [feriadoMotivo, setFeriadoMotivo] = useState('Feriado')
   const [feriadoSaving, setFeriadoSaving] = useState(false)
   const [showDescansoMedico, setShowDescansoMedico] = useState(false)
+  const [motivoPara, setMotivoPara] = useState<AsistenciaRecord | null>(null)
   const [descansoDni, setDescansoDni] = useState('')
   const [descansoDesde, setDescansoDesde] = useState(format(new Date(), 'yyyy-MM-dd'))
   const [descansoHasta, setDescansoHasta] = useState(format(new Date(), 'yyyy-MM-dd'))
@@ -841,8 +850,9 @@ export default function AdminDashboard() {
 
   // ── Fetch con soporte multi-turno ─────────────────────────────────────────
 
-  const fetchData = async (fecha: Date) => {
-    setLoading(true)
+  // silencioso: recarga por tiempo real sin mostrar el «Buscando...».
+  const fetchData = async (fecha: Date, silencioso = false) => {
+    if (!silencioso) setLoading(true)
     const fechaStr = format(fecha, 'yyyy-MM-dd')
     const todayLima = getLimaDateKey()
     const prevStr  = format(subDays(fecha, 1), 'yyyy-MM-dd')
@@ -861,13 +871,14 @@ export default function AdminDashboard() {
     // Generar sintéticos FERIADO en cualquier día marcado feriado (laborable o no), pasado o hoy.
     const shouldBuildFeriado = esFeriado && fechaStr <= todayLima
 
-    const [q1, q2, q3, perfilesRes, vacacionesRes, descansosRes] = await Promise.all([
+    const [q1, q2, q3, perfilesRes, vacacionesRes, descansosRes, licenciasRes] = await Promise.all([
       supabase.from('registro_asistencias').select('*').eq('fecha', fechaStr).order('hora_ingreso', { ascending: false }),
       supabase.from('registro_asistencias').select('*').eq('fecha', nextStr).gte('hora_ingreso', noctIni).lt('hora_ingreso', limaFin).order('hora_ingreso', { ascending: false }),
       supabase.from('registro_asistencias').select('*').eq('fecha', prevStr).gte('hora_ingreso', noctIniPrev).gte('hora_salida', limaIni).lt('hora_salida', limaFin).order('hora_ingreso', { ascending: false }),
       supabase.from('fotocheck_perfiles').select('dni, nombres_completos, area, foto_url, empresa, pais').order('nombres_completos'),
       supabase.from('vacaciones_solicitudes').select('dni, comentario, fecha_inicio, fecha_fin').eq('estado', 'aprobada').lte('fecha_inicio', fechaStr).gte('fecha_fin', fechaStr),
       supabase.from('descansos_medicos_solicitudes').select('dni, comentario, fecha_inicio, fecha_fin').eq('estado', 'aprobada').lte('fecha_inicio', fechaStr).gte('fecha_fin', fechaStr),
+      supabase.from('licencias').select('id, dni, tipo, comentario, fecha_inicio, fecha_fin').lte('fecha_inicio', fechaStr).gte('fecha_fin', fechaStr),
     ])
 
     const seen = new Set<string>()
@@ -893,7 +904,7 @@ export default function AdminDashboard() {
       if (dnisConRegistro.has(dni)) continue
       const perfil = perfilByDni.get(dni)
       if (!perfil) continue
-      syntheticVacaciones.push(buildSyntheticVacaciones(fechaStr, perfil, v.comentario))
+      syntheticVacaciones.push({ ...buildSyntheticVacaciones(fechaStr, perfil, v.comentario), _motivo: { etiqueta: 'Vacaciones', desde: v.fecha_inicio, hasta: v.fecha_fin, comentario: v.comentario } })
       dnisConVacaciones.add(dni)
     }
 
@@ -905,8 +916,29 @@ export default function AdminDashboard() {
       if (dnisConRegistro.has(dni) || dnisConVacaciones.has(dni)) continue
       const perfil = perfilByDni.get(dni)
       if (!perfil) continue
-      syntheticDescansos.push(buildSyntheticDescansoMedico(fechaStr, perfil, d.comentario))
+      syntheticDescansos.push({ ...buildSyntheticDescansoMedico(fechaStr, perfil, d.comentario), _motivo: { etiqueta: 'Descanso médico', desde: d.fecha_inicio, hasta: d.fecha_fin, comentario: d.comentario } })
       dnisConDescanso.add(dni)
+    }
+
+    // LICENCIA / PERMISO / OTRO sintético (tabla licencias), si no tiene registro, vacaciones ni descanso.
+    const syntheticLicencias: AsistenciaRecord[] = []
+    const dnisConLicencia = new Set<string>()
+    for (const l of licenciasRes?.data ?? []) {
+      const dni = String(l.dni)
+      const tipo = LICENCIA_TIPOS[l.tipo as TipoLicencia]
+      if (!tipo || dnisConRegistro.has(dni) || dnisConVacaciones.has(dni) || dnisConDescanso.has(dni)) continue
+      const perfil = perfilByDni.get(dni)
+      if (!perfil) continue
+      const [year, month, day] = fechaStr.split('-').map(Number)
+      syntheticLicencias.push({
+        id: `synthetic-licencia-${fechaStr}-${dni}`, dni, fecha: fechaStr,
+        hora_ingreso: new Date(Date.UTC(year, month - 1, day, 28, 15, 0, 0)).toISOString(), hora_salida: null,
+        estado_ingreso: tipo.estado, nombres_completos: perfil.nombres_completos, area: getVisibleArea(perfil.area), foto_url: perfil.foto_url ?? '',
+        notas: l.comentario ? `${tipo.label} - ${l.comentario}` : tipo.label,
+        _syntheticInasistencia: false,
+        _motivo: { etiqueta: tipo.label, desde: l.fecha_inicio, hasta: l.fecha_fin, comentario: l.comentario, licenciaId: l.id },
+      })
+      dnisConLicencia.add(dni)
     }
 
     // FERIADO sintético (cuando día está marcado feriado). Workers que SÍ marcaron quedan como están.
@@ -914,7 +946,7 @@ export default function AdminDashboard() {
     if (shouldBuildFeriado) {
       for (const perfil of perfiles) {
         const dni = String(perfil.dni)
-        if (dnisConRegistro.has(dni) || dnisConVacaciones.has(dni) || dnisConDescanso.has(dni)) continue
+        if (dnisConRegistro.has(dni) || dnisConVacaciones.has(dni) || dnisConDescanso.has(dni) || dnisConLicencia.has(dni)) continue
         if (hiddenAbsenceKeys.has(`${fechaStr}::${dni}`)) continue
         syntheticFeriados.push(buildSyntheticFeriado(fechaStr, perfil, null))
       }
@@ -923,12 +955,12 @@ export default function AdminDashboard() {
     // INASISTENCIA sintética (solo días laborables pasados, sin feriado)
     const syntheticAbsences = shouldBuildAbsences
       ? perfiles
-          .filter((perfil: any) => !dnisConRegistro.has(String(perfil.dni)) && !dnisConVacaciones.has(String(perfil.dni)) && !dnisConDescanso.has(String(perfil.dni)))
+          .filter((perfil: any) => !dnisConRegistro.has(String(perfil.dni)) && !dnisConVacaciones.has(String(perfil.dni)) && !dnisConDescanso.has(String(perfil.dni)) && !dnisConLicencia.has(String(perfil.dni)))
           .filter((perfil: any) => !hiddenAbsenceKeys.has(`${fechaStr}::${perfil.dni}`))
           .map((perfil: any) => buildSyntheticInasistencia(fechaStr, perfil))
       : []
 
-    const conEmpresa = [...todos, ...syntheticVacaciones, ...syntheticDescansos, ...syntheticFeriados, ...syntheticAbsences]
+    const conEmpresa = [...todos, ...syntheticVacaciones, ...syntheticDescansos, ...syntheticLicencias, ...syntheticFeriados, ...syntheticAbsences]
       .map((r: any) => ({
         ...r,
         empresa: (perfilByDni.get(String(r.dni)) as any)?.empresa ?? r.empresa ?? null,
@@ -944,9 +976,10 @@ export default function AdminDashboard() {
 
   const loadRangeDataset = async (fromKey: string, toKey: string): Promise<AsistenciaRecord[]> => {
     const todayLima = getLimaDateKey()
-    const [holidayKeys, hiddenAbsenceKeys] = await Promise.all([
+    const [holidayKeys, hiddenAbsenceKeys, licenciaKeys] = await Promise.all([
       loadHolidayKeys(fromKey, toKey).catch(() => new Set<string>()),
       loadHiddenAbsenceKeys(fromKey, toKey).catch(() => new Set<string>()),
+      loadLicenciaKeys(fromKey, toKey).catch(() => new Set<string>()),
     ])
     const [recordsRes, perfilesRes, vacacionesRes] = await Promise.all([
       supabase.from('registro_asistencias').select('*').gte('fecha', fromKey).lte('fecha', toKey),
@@ -969,7 +1002,7 @@ export default function AdminDashboard() {
 
     const vacations = vacacionesRes.data ?? []
     const existingKeys = new Set(records.map((row: any) => `${row.fecha}::${row.dni}`))
-    const vacationKeys = new Set<string>()
+    const vacationKeys = new Set<string>(licenciaKeys) // licencias y permisos tampoco son falta
 
     vacations.forEach((row: any) => {
       for (const dateKey of dateKeysBetween(String(row.fecha_inicio), String(row.fecha_fin))) {
@@ -1055,6 +1088,10 @@ export default function AdminDashboard() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'sys_doc_cache', filter: `tipo_documento=eq.${HIDDEN_ABSENCE_TYPE}` }, () => {
         fetchData(fechaActual)
       })
+      // Vacaciones o descansos aprobados y licencias: pasan solos a «Con motivo hoy».
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vacaciones_solicitudes' }, () => { void fetchData(fechaActual, true) })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'descansos_medicos_solicitudes' }, () => { void fetchData(fechaActual, true) })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'licencias' }, () => { void fetchData(fechaActual, true) })
       .subscribe()
     return () => { supabase.removeChannel(canal) }
   }, [fechaActual])
@@ -1156,6 +1193,13 @@ export default function AdminDashboard() {
   }
   const base = useMemo(() => asistencias.filter(pasaFiltros), [asistencias, busqueda, filtroArea, filtroEmpresa])
   const baseSinMarcar = useMemo(() => sinMarcarRows.filter(pasaFiltros), [sinMarcarRows, busqueda, filtroArea, filtroEmpresa])
+  // Hoy, quienes no marcaron pero tienen motivo (vacaciones, descanso, licencia...): se ven debajo de «Sin marcar».
+  const baseConMotivo = useMemo(() => {
+    if (!esHoy) return []
+    const vistos = new Set(asistencias.filter(a => a.estado_ingreso === 'PUNTUAL' || a.estado_ingreso === 'TARDANZA').map(a => String(a.dni)))
+    return base.filter(a => ESTADOS_CON_MOTIVO.has(a.estado_ingreso) && !vistos.has(String(a.dni)) && vistos.add(String(a.dni)))
+      .sort((a, b) => a.nombres_completos.localeCompare(b.nombres_completos))
+  }, [base, asistencias, esHoy])
 
   const filtradas = useMemo(() => {
     if (filtroEstado === 'SIN MARCAR') return baseSinMarcar
@@ -1170,7 +1214,7 @@ export default function AdminDashboard() {
       { id: 'TARDANZA', label: 'Tardanzas', n: n('TARDANZA') },
     ]
     if (esHoy) tabs.push({ id: 'SIN MARCAR', label: 'Sin marcar', n: baseSinMarcar.length })
-    for (const [id, label] of [['INASISTENCIA', 'Faltas'], ['DESCANSO MEDICO', 'Descanso'], ['VACACIONES', 'Vacaciones'], ['FERIADO', 'Feriado']] as const) {
+    for (const [id, label] of [['INASISTENCIA', 'Faltas'], ['DESCANSO MEDICO', 'Descanso'], ['VACACIONES', 'Vacaciones'], ['LICENCIA', 'Licencia'], ['PERMISO', 'Permiso'], ['OTRO MOTIVO', 'Otro motivo'], ['FERIADO', 'Feriado']] as const) {
       if (n(id) > 0 || filtroEstado === id) tabs.push({ id, label, n: n(id) })
     }
     return tabs
@@ -1185,6 +1229,7 @@ export default function AdminDashboard() {
     for (const a of asistencias) porDni.set(String(a.dni), [...(porDni.get(String(a.dni)) ?? []), a])
     let puntual = 0, tarde = 0, otros = 0, faltas = 0
     const horasTarde: string[] = []
+    const porMotivo = new Map<string, number>()
     for (const regs of porDni.values()) {
       const marcas = regs.filter(r => r.estado_ingreso === 'PUNTUAL' || r.estado_ingreso === 'TARDANZA')
         .sort((x, y) => Date.parse(x.hora_ingreso) - Date.parse(y.hora_ingreso))
@@ -1192,7 +1237,7 @@ export default function AdminDashboard() {
         if (marcas[0].estado_ingreso === 'PUNTUAL') puntual++
         else { tarde++; horasTarde.push(horaEnPais(marcas[0].hora_ingreso, marcas[0].pais)) }
       } else if (regs.some(r => r.estado_ingreso === 'INASISTENCIA')) faltas++
-      else otros++
+      else { otros++; const m = MOTIVO_CORTO[regs[0].estado_ingreso] ?? 'otro'; porMotivo.set(m, (porMotivo.get(m) ?? 0) + 1) }
     }
     horasTarde.sort()
     const presencias = asistencias.filter(a => a.estado_ingreso === 'PUNTUAL' || a.estado_ingreso === 'TARDANZA')
@@ -1200,6 +1245,7 @@ export default function AdminDashboard() {
     const marcaron = puntual + tarde
     return {
       total: Math.max(perfilesActivos.length, porDni.size), marcaron, puntual, tarde, otros, faltas,
+      detalleOtros: [...porMotivo].sort((a, b) => b[1] - a[1]).map(([m, n]) => `${n} ${m}`).join(' · '),
       sinMarcar: sinMarcarRows.length, conSalida: conSalidaN, abiertos: presencias.length - conSalidaN,
       medianaTarde: horasTarde.length ? horasTarde[Math.floor(horasTarde.length / 2)] : null,
       porOrigen: presencias.reduce((acc, a) => { const k = origenDe(a.notas); acc[k] = (acc[k] ?? 0) + 1; return acc }, {} as Partial<Record<OrigenKey, number>>),
@@ -1384,7 +1430,7 @@ export default function AdminDashboard() {
     const rows: any[][] = [["FECHA","DNI","APELLIDOS Y NOMBRES","ÁREA","INGRESO","ESTADO","SALIDA","DURACIÓN","NOTA","MAPA"]]
     data.forEach(r => {
       const d = extraerDetalleNota(r.notas)
-      rows.push([r.fecha, r.dni, ord(r.nombres_completos), String(r.area || '').toUpperCase(), tt(r.hora_ingreso, r.estado_ingreso), r.estado_ingreso,
+      rows.push([r.fecha, r.dni, ord(r.nombres_completos), String(r.area || '').toUpperCase(), r._motivo ? '—' : tt(r.hora_ingreso, r.estado_ingreso), r._motivo?.etiqueta?.toUpperCase() ?? r.estado_ingreso,
         r.hora_salida ? tt(r.hora_salida) : '—', calcHoras(r.hora_ingreso, r.hora_salida),
         d.tieneNota ? d.textoLimpio : '—',
         d.contieneGPS && d.coordenadas ? `http://maps.google.com/?q=${d.coordenadas}` : '—'])
@@ -1396,7 +1442,7 @@ export default function AdminDashboard() {
         if (!ws[cell]) continue
         if (R === 0) ws[cell].s = hS
         else {
-          if (C === 5) ws[cell].s = ws[cell].v === 'PUNTUAL' ? pS : ws[cell].v === 'INASISTENCIA' ? iS : ws[cell].v === 'DESCANSO MEDICO' ? mS : tS
+          if (C === 5) ws[cell].s = ws[cell].v === 'PUNTUAL' ? pS : ws[cell].v === 'INASISTENCIA' ? iS : ws[cell].v === 'TARDANZA' ? tS : mS
           else if ([0,1,3,4,6,7].includes(C)) ws[cell].s = cS
           if (C === 9 && ws[cell].v !== '—') { ws[cell].l = { Target: ws[cell].v }; ws[cell].v = '📍 Ver'; ws[cell].s = { font: { color: { rgb: '2563EB' }, underline: true }, alignment: { horizontal: 'center' } } }
         }
@@ -1538,9 +1584,20 @@ export default function AdminDashboard() {
     }
   }
 
-  const medicalIsoForDate = (dateKey: string) => {
-    const [year, month, day] = dateKey.split('-').map(Number)
-    return new Date(Date.UTC(year, month - 1, day, 28, 59, 0, 0)).toISOString()
+  const quitarMotivo = async (a: AsistenciaRecord) => {
+    const m = a._motivo
+    if (!m?.licenciaId) return
+    const rango = m.desde === m.hasta ? `el ${rangoTexto(m.desde, m.hasta, '')}` : `del ${rangoTexto(m.desde, m.hasta, '')}`
+    if (!confirm(`¿Quitar «${m.etiqueta}» de ${nombrePropio(a.nombres_completos)}?
+
+Se quita ${rango} y esos días vuelve a salir sin marcar.`)) return
+    try {
+      await quitarLicencia(m.licenciaId)
+      toast.success('Motivo quitado')
+      await fetchData(fechaActual, true)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'No se pudo quitar el motivo')
+    }
   }
 
   const guardarDescansoMedico = async () => {
@@ -1559,41 +1616,8 @@ export default function AdminDashboard() {
       if (perfilError) throw perfilError
       if (!perfil) throw new Error('No encontre un trabajador con ese DNI')
 
-      const candidateDates = dateKeysBetween(descansoDesde, descansoHasta)
-        .filter((dateKey) => WORKING_DAYS.has(getWeekday(dateKey)))
-
-      if (!candidateDates.length) throw new Error('El rango no contiene dias laborables')
-
-      const { data: existentes, error: existentesError } = await supabase
-        .from('registro_asistencias')
-        .select('fecha')
-        .eq('dni', dni)
-        .gte('fecha', descansoDesde)
-        .lte('fecha', descansoHasta)
-
-      if (existentesError) throw existentesError
-
-      const fechasConRegistro = new Set((existentes ?? []).map((row: any) => String(row.fecha)))
-      const rows = candidateDates
-        .filter((dateKey) => !fechasConRegistro.has(dateKey))
-        .map((dateKey) => ({
-          dni,
-          fecha: dateKey,
-          hora_ingreso: medicalIsoForDate(dateKey),
-          hora_salida: null,
-          estado_ingreso: 'DESCANSO MEDICO',
-          nombres_completos: perfil.nombres_completos,
-          area: getVisibleArea(perfil.area),
-          foto_url: perfil.foto_url ?? '',
-          notas: `Descanso medico: ${descansoMotivo.trim() || 'Sin detalle'}`,
-        }))
-
-      if (!rows.length) throw new Error('Ese trabajador ya tiene registros en ese rango')
-
-      const { error } = await supabase.from('registro_asistencias').insert(rows)
-      if (error) throw error
-
-      toast.success(`Descanso medico registrado (${rows.length} dia/s)`)
+      const n = await registrarDescansoMedico(perfil, descansoDesde, descansoHasta, descansoMotivo)
+      toast.success(`Descanso medico registrado (${n} dia/s)`)
       setShowDescansoMedico(false)
       setDescansoDni('')
       setDescansoMotivo('Descanso medico')
@@ -1811,10 +1835,13 @@ export default function AdminDashboard() {
                 <EstadoVacio icon={<Inbox size={26} />} titulo={esHoy ? 'Aún nadie marcó hoy' : 'Nadie marcó este día'}
                   texto="Si alguien trabajó y no pudo marcar, regístralo a mano."
                   accion={<button onClick={() => setShowManual(true)} className={BTN}><UserPlus size={16} className="text-blue-600" /> Asistencia manual</button>} />
-              ) : filtradas.length === 0 ? (
+              ) : filtradas.length === 0 && !(filtroEstado === 'SIN MARCAR' && baseConMotivo.length) ? (
                 <EstadoVacio icon={<Search size={26} />} titulo={busqueda.trim() ? `Sin coincidencias para «${busqueda.trim()}»` : 'Nadie en este filtro'}
                   texto="Prueba con otro nombre o DNI, o quita los filtros."
                   accion={<button onClick={() => { setBusqueda(''); setFiltroArea('TODAS'); setFiltroEmpresa('TODAS'); setFiltroEstado('TODOS') }} className={BTN}>Quitar filtros</button>} />
+              ) : vistaActual === 'lista' && filtroEstado === 'SIN MARCAR' ? (
+                <ListaSinMarcar sin={baseSinMarcar} con={baseConMotivo} hoy={getLimaDateKey()} filtrando={!!busqueda.trim() || filtroArea !== 'TODAS' || filtroEmpresa !== 'TODAS'}
+                  onPoner={setMotivoPara} onQuitar={quitarMotivo} />
               ) : vistaActual === 'lista' ? (
                 <div role="table" aria-label="Registros del día">
                   <div role="row" className={`hidden ${filaGrid(modoEdicion)} px-4 py-2.5 bg-slate-50 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400`}>
@@ -1927,6 +1954,13 @@ export default function AdminDashboard() {
       </main>
 
       {/* Modals */}
+
+      <AnimatePresence>
+        {motivoPara && (
+          <PonerMotivo key={motivoPara.dni} persona={motivoPara} hoy={getLimaDateKey()} onCerrar={() => setMotivoPara(null)}
+            onGuardado={msg => { toast.success(msg); setMotivoPara(null); void fetchData(fechaActual, true) }} />
+        )}
+      </AnimatePresence>
 
       {/* Export */}
       <AnimatePresence>
@@ -2901,6 +2935,119 @@ function MapaLista({ oficina, campo, sinUbicacion, seleccion, busq, onBusq, verO
   )
 }
 
+// ─── Sin marcar: sin motivo / con motivo hoy ──────────────────────────────────
+
+const gridMotivo = 'lg:grid lg:grid-cols-[minmax(0,1.6fr)_72px_172px_minmax(0,1.3fr)_minmax(140px,auto)] lg:gap-x-3 lg:items-center'
+
+/** Comentario útil del motivo (sin los textos automáticos). */
+function comentarioMotivo(a: AsistenciaRecord): string | null {
+  const t = String((a._motivo ? a._motivo.comentario : a.estado_ingreso === 'DESCANSO MEDICO' ? a.notas : '') ?? '').trim()
+  const limpio = t.replace(/^descanso m[eé]dico:\s*/i, '')
+  if (!limpio || /solicitud:/i.test(limpio) || /^(registro manual rrhh|actualizado por rrhh|descanso m[eé]dico|sin detalle)$/i.test(limpio)) return null
+  return limpio
+}
+
+function GrupoTitulo({ titulo, n, texto }: { titulo: string; n: number; texto: string }) {
+  return (
+    <div role="row" className="px-3 sm:px-4 py-2 bg-slate-50 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300">
+      <span role="rowheader">{titulo} · <span className="tabular-nums">{n}</span></span>
+      <span className="ml-2 font-medium text-slate-500 dark:text-slate-400">{texto}</span>
+    </div>
+  )
+}
+
+function FilaMotivo({ a, hoy, onPoner, onQuitar }: { a: AsistenciaRecord; hoy: string; onPoner?: (a: AsistenciaRecord) => void; onQuitar?: (a: AsistenciaRecord) => void }) {
+  const sinMotivo = !!a._sinMarca
+  const ui = ESTADO_UI[a.estado_ingreso] ?? ESTADO_UI['SIN MARCAR']
+  const Icono = ICONO_ESTADO[a.estado_ingreso]
+  const m = a._motivo
+  const comentario = sinMotivo ? null : comentarioMotivo(a)
+  const fechas = sinMotivo ? null : m?.desde && m?.hasta ? rangoTexto(m.desde, m.hasta, hoy) : 'Hoy'
+  const vuelve = m?.hasta ? vuelveEl(m.hasta, hoy) : null
+  const pill = (
+    <span className={`inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full text-xs font-bold whitespace-nowrap ${ui.cls}`}>
+      {Icono ? <Icono size={13} /> : <span className={`w-1.5 h-1.5 rounded-full ${ui.dot}`} />}{m?.etiqueta ?? ui.label}
+    </span>
+  )
+  const boton = 'h-9 lg:h-8 px-3 rounded-[10px] border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors'
+  return (
+    <div role="row" className={`group flex items-center gap-3 px-3 sm:px-4 py-3 lg:py-2.5 border-b border-slate-100 dark:border-slate-800/80 hover:bg-slate-50/80 dark:hover:bg-slate-800/30 transition-colors ${gridMotivo}`}>
+      <div role="cell" className={`flex gap-3 min-w-0 flex-1 ${sinMotivo ? 'items-center' : 'items-start lg:items-center'}`}>
+        <Avatar foto={a.foto_url} nombre={a.nombres_completos} dni={a.dni} size={38} />
+        <div className="min-w-0 flex-1">
+          <p title={a.nombres_completos} className="text-sm font-semibold text-slate-900 dark:text-slate-100 line-clamp-2 lg:line-clamp-none lg:truncate break-words">{nombrePropio(a.nombres_completos)}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5"><span className="hidden sm:inline lg:inline">{a.dni} · </span>{nombrePropio(a.area)}</p>
+          {!sinMotivo && (
+            <div className="lg:hidden mt-1.5 flex flex-col items-start gap-1">
+              {pill}
+              <p className="text-xs text-slate-500 dark:text-slate-400">{fechas}{vuelve && ` · ${vuelve}`}{comentario && ` · «${comentario}»`}</p>
+            </div>
+          )}
+        </div>
+      </div>
+      <div role="cell" className="hidden lg:flex items-center gap-1.5 text-[13px] font-semibold text-slate-600 dark:text-slate-300 min-w-0">
+        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: EMPRESA_DOT[a.empresa] ?? '#94A3B8' }} />
+        <span className="truncate">{a.empresa || '—'}</span>
+      </div>
+      <div role="cell" className="hidden lg:block">{pill}</div>
+      <div role="cell" className="hidden lg:block min-w-0">
+        {fechas ? (
+          <>
+            <p className="text-[13px] font-semibold text-slate-800 dark:text-slate-100 truncate">{fechas}{vuelve && <span className="font-normal text-slate-500 dark:text-slate-400"> · {vuelve}</span>}</p>
+            {comentario && <p title={comentario} className="text-xs text-slate-500 dark:text-slate-400 truncate">«{comentario}»</p>}
+          </>
+        ) : <span className="text-sm text-slate-400">—</span>}
+      </div>
+      <div role="cell" className="flex items-center justify-end shrink-0 self-center">
+        {sinMotivo ? (
+          <button onClick={() => onPoner?.(a)} aria-label={`Poner motivo a ${nombrePropio(a.nombres_completos)}`}
+            className={`${boton} hover:border-blue-500 hover:text-blue-700 hover:bg-blue-50 dark:hover:text-blue-300 dark:hover:bg-blue-500/10 group-hover:border-blue-300 dark:group-hover:border-blue-500/40`}>
+            <Plus size={14} /><span className="hidden sm:inline">Poner motivo</span><span className="sm:hidden">Motivo</span>
+          </button>
+        ) : m?.licenciaId ? (
+          <button onClick={() => onQuitar?.(a)} aria-label={`Quitar ${m.etiqueta} de ${nombrePropio(a.nombres_completos)}`}
+            className={`${boton} hover:border-red-300 hover:text-red-700 hover:bg-red-50 dark:hover:text-red-300 dark:hover:bg-red-500/10`}>
+            <Trash2 size={13} /><span className="hidden sm:inline">Quitar</span>
+          </button>
+        ) : a.estado_ingreso === 'VACACIONES' ? (
+          <Link href="/vacaciones" className={`${boton} max-sm:hidden hover:bg-slate-50 dark:hover:bg-slate-800`}>Ver en Vacaciones <ArrowRight size={13} /></Link>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+function ListaSinMarcar({ sin, con, hoy, filtrando, onPoner, onQuitar }: {
+  sin: AsistenciaRecord[]; con: AsistenciaRecord[]; hoy: string; filtrando: boolean
+  onPoner: (a: AsistenciaRecord) => void; onQuitar: (a: AsistenciaRecord) => void
+}) {
+  return (
+    <div role="table" aria-label="Sin marcar hoy">
+      <div role="row" className={`hidden ${gridMotivo} px-4 py-2.5 bg-slate-50 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400`}>
+        {['Trabajador', 'Empresa', 'Motivo', 'Fechas'].map(h => <span key={h} role="columnheader">{h}</span>)}
+        <span role="columnheader" className="sr-only">Acciones</span>
+      </div>
+      <GrupoTitulo titulo="Sin motivo" n={sin.length} texto="No marcaron y no tienen vacaciones, licencia ni descanso registrado" />
+      {sin.length ? sin.map(a => <FilaMotivo key={a.id} a={a} hoy={hoy} onPoner={onPoner} />) : (
+        <div className="flex items-center gap-3 px-4 py-5 border-b border-slate-100 dark:border-slate-800/80">
+          <span className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0"><CheckCircle2 size={18} /></span>
+          <div>
+            <p className="text-sm font-bold text-slate-900 dark:text-white">Nadie sin motivo</p>
+            {!filtrando && <p className="text-xs text-slate-500 dark:text-slate-400">Los que no marcaron tienen vacaciones, licencia o descanso registrado.</p>}
+          </div>
+        </div>
+      )}
+      {con.length > 0 && (
+        <>
+          <GrupoTitulo titulo="Con motivo hoy" n={con.length} texto="No cuentan como falta" />
+          {con.map(a => <FilaMotivo key={a.id} a={a} hoy={hoy} onQuitar={onQuitar} />)}
+        </>
+      )}
+      <p className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">{sin.length} sin motivo · {con.length} con motivo · por nombre</p>
+    </div>
+  )
+}
+
 // ─── FotocheckRow ─────────────────────────────────────────────────────────────
 // Una fila de la tabla (en pantallas angostas, una fila compacta). Mantiene todo el modo edición.
 
@@ -2934,7 +3081,8 @@ function FotocheckRow({ data, esHoy, modoEdicion, onActualizar, onCambiarEstado,
   const nota = extraerDetalleNota(data.notas)
   const origen = ORIGEN_UI[origenDe(data.notas)]
   const OIcon = origen.Icon
-  const estadoUi = ESTADO_UI[data.estado_ingreso] ?? ESTADO_UI['SIN MARCAR']
+  const estadoBase = ESTADO_UI[data.estado_ingreso] ?? ESTADO_UI['SIN MARCAR']
+  const estadoUi = data._motivo?.etiqueta ? { ...estadoBase, label: data._motivo.etiqueta } : estadoBase
   const horas = esPresencia ? calcHoras(data.hora_ingreso, data.hora_salida) : '—'
   const esOtroPais = Boolean(data.pais) && data.pais !== DEFAULT_COUNTRY
   const esOffline = (data.notas ?? '').includes('[OFFLINE]')
