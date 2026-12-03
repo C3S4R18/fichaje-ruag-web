@@ -29,6 +29,11 @@ Next.js 16 / React 19 / Tailwind v4 / framer-motion / anime.js, desplegado en Ve
 - **Calendario moderno** (dic 2026, lienzo «Calendario moderno: app Android y PWA»), `components/CalendarioMes.tsx`; cálculo puro `armarMes` / `filasMes` en `utils/analitica.ts` (prueba `node scripts/calendario-check.mjs`; la app Android tiene la misma regla en `data/Calendario.kt` con `CalendarioTest`).
   - Día: manda la marca (primer ingreso decide a tiempo/tarde; minutos tarde desde 9:05 oficina/externo, 7:35 obra, nocturno sin límite); si no, descanso médico, vacaciones aprobadas o licencia; si no, feriado; si no, falta en laborables pasados desde su primer registro.
   - Resumen (puntualidad %, A tiempo, Tarde con minutos, Falta, Con motivo), grilla con ícono por estado (punto ámbar = sin salida, anillo = hoy), leyenda solo con lo del mes, «Día por día» (rangos juntos) y detalle que sube desde abajo. «Volver a este mes» fuera del mes actual; error con Reintentar.
+- **Logros** (dic 2026, lienzo «Logros»): 22 en 5 grupos (Puntualidad, Constancia, Oficina, Terreno, Especiales) + Flash retirado (solo lo ve quien lo ganó). Lista y regla pura en `utils/analitica.ts` (`LOGROS`, `avanceLogros`, `mejorPuesto`, `tieneNotaPropia`; prueba `node scripts/logros-check.mjs`, mismo caso que `LogrosTest` de Android).
+  - Se ganan solos desde el historial con `armarMes` (rachas: tardanza corta la de puntualidad, falta corta ambas; motivos, feriados y fines de semana no cortan). Oficina = mejor puesto de llegada en los últimos 14 días.
+  - `components/Logros.tsx`: `revisarLogros` lee historial + `logros_usuarios`, inserta los nuevos (insertar con éxito = nuevo = festejo una vez) y cuenta compañeros. Pantalla: anillo, «Ya casi los tienes» (3 más cerca), grilla por grupo, detalle desde abajo (Escape cierra).
+  - Se evalúa al abrir y tras cada marca; varios nuevos = un festejo «y N logros más».
+- **Aviso de versión nueva** (`components/AvisoVersion.tsx`): compara `NEXT_PUBLIC_VERSION_APP` (en `next.config.ts`, = commit de Vercel; `dev` en local = apagado) con `/api/version` cada 5 min y al volver a la pestaña. Banner abajo «Hay una versión nueva · Actualizar» que recarga.
 
 ## Panel RRHH
 

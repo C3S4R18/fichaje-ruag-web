@@ -320,3 +320,134 @@ export function filasMes(dias: DiaCal[], hoy: string): DiaCal[][] {
   }
   return filas.reverse()
 }
+
+// ─── Logros: se calculan solos desde el historial con la regla del calendario (armarMes). ───
+// Misma lista y regla que la app Android (data/Logros.kt). Autoprueba: `node scripts/logros-check.mjs`.
+
+export type CatLogro = 'Puntualidad' | 'Constancia' | 'Oficina' | 'Terreno' | 'Especiales'
+export const CATS_LOGRO: CatLogro[] = ['Puntualidad', 'Constancia', 'Oficina', 'Terreno', 'Especiales']
+export type Logro = { id: number; emoji: string; titulo: string; desc: string; como: string; cat: CatLogro; meta: number; unidad: string; racha?: boolean; retirado?: boolean }
+
+const L = (id: number, emoji: string, titulo: string, desc: string, como: string, cat: CatLogro, meta = 1, unidad = '', extra: Partial<Logro> = {}): Logro =>
+  ({ id, emoji, titulo, desc, como, cat, meta, unidad, ...extra })
+
+export const LOGROS: Logro[] = [
+  L(1, '⏱️', 'Reloj suizo', '5 días seguidos a tiempo', 'Llega a tiempo 5 días laborables seguidos.', 'Puntualidad', 5, 'días', { racha: true }),
+  L(2, '🌅', 'Madrugador', 'Ingreso antes de las 8:30', 'Marca tu ingreso a las 8:30 a. m. o antes.', 'Puntualidad'),
+  L(13, '🎯', 'Racha de 10', '10 días seguidos a tiempo', 'Llega a tiempo 10 días laborables seguidos.', 'Puntualidad', 10, 'días', { racha: true }),
+  L(14, '📅', 'Mes perfecto', 'Un mes sin tardanzas ni faltas', 'Termina un mes completo sin tardanzas ni faltas (con al menos 10 días marcados).', 'Puntualidad'),
+  L(10, '👑', 'Invencible', '100 días seguidos a tiempo', 'Llega a tiempo 100 días laborables seguidos.', 'Puntualidad', 100, 'días', { racha: true }),
+  L(11, '👆', 'Primera huella', 'Tu primer ingreso con huella', 'Marca tu ingreso con tu huella en el equipo de la oficina.', 'Constancia'),
+  L(4, '🔥', 'Imparable', '30 días laborables sin faltar', 'Asiste 30 días laborables seguidos sin faltar (las tardanzas no cortan).', 'Constancia', 30, 'días', { racha: true }),
+  L(15, '🏅', 'Veterano', '100 días con asistencia', 'Suma 100 días con asistencia.', 'Constancia', 100, 'días'),
+  L(16, '💎', 'Leyenda', '250 días con asistencia', 'Suma 250 días con asistencia.', 'Constancia', 250, 'días'),
+  L(17, '🎉', 'Aniversario', 'Un año desde tu primer registro', 'Cumple un año desde tu primer registro de asistencia.', 'Constancia', 365, 'días'),
+  L(18, '🚪', 'Nunca olvida', '20 días seguidos marcando la salida', 'Marca tu salida 20 días seguidos en los que asististe.', 'Constancia', 20, 'días'),
+  L(8, '🥇', 'Pionero', 'Entre los 10 primeros en llegar', 'Llega a la oficina entre los 10 primeros del día.', 'Oficina'),
+  L(19, '🏆', 'Podio', 'Entre los 3 primeros en llegar', 'Llega a la oficina entre los 3 primeros del día.', 'Oficina'),
+  L(20, '⭐', 'El primero', 'El primero en llegar a la oficina', 'Sé el primero del día en llegar a la oficina.', 'Oficina'),
+  L(21, '🧭', 'Todo terreno', 'Marca con huella, en obra y externo', 'Marca al menos una vez con huella, una en obra y una como externo.', 'Terreno', 3, 'tipos'),
+  L(22, '🦺', 'Obra en marcha', '20 ingresos en obra', 'Registra 20 ingresos en obra.', 'Terreno', 20, 'ingresos'),
+  L(6, '🦉', 'Noctámbulo', 'Salida después de las 7 p. m.', 'Marca tu salida a las 7 p. m. o después.', 'Terreno'),
+  L(23, '🌙', 'Turno nocturno', 'Completa un turno nocturno', 'Marca un ingreso de turno nocturno y su salida.', 'Terreno'),
+  L(9, '🦸', 'Fin de semana', 'Marca un sábado o domingo', 'Marca tu ingreso un sábado o un domingo.', 'Terreno'),
+  L(3, '📸', 'Cámara lista', 'Pon tu foto de perfil', 'Pon tu foto de perfil en la app.', 'Especiales'),
+  L(5, '💬', 'Comunicador', 'Deja una nota 3 veces', 'Deja una nota al marcar tu salida en 3 días distintos.', 'Especiales', 3, 'notas'),
+  L(24, '🎂', 'Cumpleañero', 'Marca el día de tu cumpleaños', 'Marca tu asistencia el día de tu cumpleaños.', 'Especiales'),
+  L(7, '⚡', 'Flash', 'Marcaste con QR en menos de 8 s', 'Insignia de la época del QR: ya no se puede ganar.', 'Especiales', 1, '', { retirado: true }),
+]
+
+const NOTA_RACHA = 'Los feriados, vacaciones, descansos y licencias no cortan la racha.'
+export const notaLogro = (l: Logro): string | null =>
+  l.id === 4 ? `${NOTA_RACHA} Una falta, sí.` : l.racha ? `${NOTA_RACHA} Una tardanza o una falta, sí.` : null
+
+/** «faltan 3 días» / «falta 1 día». */
+export function faltanLogro(l: Logro, actual: number): string {
+  const n = Math.max(0, l.meta - actual)
+  return n === 1 ? `falta 1 ${l.unidad.slice(0, -1)}` : `faltan ${n} ${l.unidad}`
+}
+
+export type Avance = { actual: number; cumplido: boolean }
+
+const presente = (m: MarcaCal) => m.estado_ingreso === 'PUNTUAL' || m.estado_ingreso === 'TARDANZA'
+
+/** Nota escrita por el trabajador: líneas después de la automática (no las de RRHH). */
+export const tieneNotaPropia = (notas?: string | null) =>
+  (notas ?? '').split('\n').slice(1).some(l => l.trim() !== '' && !/rrhh/i.test(l))
+
+/** Mejor puesto de llegada a la oficina del trabajador entre los días dados. */
+export function mejorPuesto(dni: string, oficina: { dni: string; marca: MarcaCal }[]): number | null {
+  const porDia = new Map<string, { dni: string; marca: MarcaCal }[]>()
+  for (const o of oficina) if (presente(o.marca)) porDia.set(o.marca.fecha, [...(porDia.get(o.marca.fecha) ?? []), o])
+  let mejor: number | null = null
+  for (const delDia of porDia.values()) {
+    const orden = [...new Set(delDia.sort((a, b) => Date.parse(a.marca.hora_ingreso) - Date.parse(b.marca.hora_ingreso)).map(o => o.dni))]
+    const i = orden.indexOf(dni)
+    if (i >= 0 && (mejor == null || i + 1 < mejor)) mejor = i + 1
+  }
+  return mejor
+}
+
+export function avanceLogros(e: {
+  hoy: string; tz: string; marcas: MarcaCal[]; motivos?: MotivoCal[]; feriados?: Record<string, string>
+  cumple?: string | null /* 'MM-DD' */; mejorPuesto?: number | null; tieneFoto?: boolean
+}): Record<number, Avance> {
+  const presentes = e.marcas.filter(presente)
+  const primero = e.marcas.reduce<string | null>((min, m) => (min == null || m.fecha < min ? m.fecha : min), null)
+  const dias: DiaCal[] = []
+  if (primero) {
+    let [a, m] = primero.split('-').map(Number)
+    const [ha, hm] = e.hoy.split('-').map(Number)
+    while (a < ha || (a === ha && m <= hm)) {
+      dias.push(...armarMes({ anio: a, mes: m, hoy: e.hoy, tz: e.tz, marcas: e.marcas, motivos: e.motivos ?? [], feriados: e.feriados ?? {}, primerRegistro: primero }).dias.filter(d => d.fecha <= e.hoy))
+      if (++m > 12) { m = 1; a++ }
+    }
+  }
+  let punt = 0, maxPunt = 0, asis = 0, maxAsis = 0, sal = 0, maxSal = 0
+  for (const d of dias) {
+    if (d.estado === 'P') { punt++; asis++ } else if (d.estado === 'T') { punt = 0; asis++ } else if (d.estado === 'F') { punt = 0; asis = 0 }
+    if (d.presencias.length) {
+      if (d.presencias.every(p => p.hora_salida)) sal++
+      else if (d.fecha !== e.hoy) sal = 0
+    }
+    maxPunt = Math.max(maxPunt, punt); maxAsis = Math.max(maxAsis, asis); maxSal = Math.max(maxSal, sal)
+  }
+  const asistidos = dias.filter(d => d.estado === 'P' || d.estado === 'T').length
+  const porMes = new Map<string, DiaCal[]>()
+  for (const d of dias) porMes.set(d.fecha.slice(0, 7), [...(porMes.get(d.fecha.slice(0, 7)) ?? []), d])
+  const mesPerfecto = primero != null && [...porMes].some(([ym, ds]) => {
+    const [a, m] = ym.split('-').map(Number)
+    const fin = `${ym}-${String(new Date(Date.UTC(a, m, 0)).getUTCDate()).padStart(2, '0')}`
+    return `${ym}-01` >= primero && fin < e.hoy && !ds.some(d => d.estado === 'T' || d.estado === 'F') && ds.filter(d => d.estado === 'P').length >= 10
+  })
+  const origenes = new Set(presentes.map(m => origenDeNota(m.notas)))
+  const si = (b: boolean): Avance => ({ actual: b ? 1 : 0, cumplido: b })
+  const racha = (actual: number, max: number, meta: number): Avance => ({ actual, cumplido: max >= meta })
+  const cuenta = (n: number, meta: number): Avance => ({ actual: n, cumplido: n >= meta })
+  const puesto = e.mejorPuesto ?? 99
+  return {
+    1: racha(punt, maxPunt, 5),
+    2: si(dias.some(d => d.presencias.length > 0 && minutosLocales(d.presencias[0].hora_ingreso, e.tz) <= 8 * 60 + 30)),
+    13: racha(punt, maxPunt, 10),
+    14: si(mesPerfecto),
+    10: racha(punt, maxPunt, 100),
+    11: si(origenes.has('huella')),
+    4: racha(asis, maxAsis, 30),
+    15: cuenta(asistidos, 100),
+    16: cuenta(asistidos, 250),
+    17: cuenta(primero ? diasEntre(primero, e.hoy) - 1 : 0, 365),
+    18: racha(sal, maxSal, 20),
+    8: si(puesto <= 10),
+    19: si(puesto <= 3),
+    20: si(puesto === 1),
+    21: cuenta((['huella', 'obra', 'externo'] as Origen[]).filter(o => origenes.has(o)).length, 3),
+    22: cuenta(presentes.filter(m => origenDeNota(m.notas) === 'obra').length, 20),
+    6: si(presentes.some(m => m.hora_salida != null && minutosLocales(m.hora_salida, e.tz) >= 19 * 60)),
+    23: si(presentes.some(m => origenDeNota(m.notas) === 'nocturno' && m.hora_salida != null)),
+    9: si(dias.some(d => d.presencias.length > 0 && diaSemana(d.fecha) >= 6)),
+    3: si(!!e.tieneFoto),
+    5: cuenta(presentes.filter(m => tieneNotaPropia(m.notas)).length, 3),
+    24: si(!!e.cumple && dias.some(d => d.presencias.length > 0 && d.fecha.slice(5) === e.cumple)),
+    7: si(false),
+  }
+}

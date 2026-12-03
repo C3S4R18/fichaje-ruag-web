@@ -4,16 +4,16 @@ import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   MapPin, Loader2, LogOut, History,
-  Edit2, Edit3, X, Trophy, Lock, Map, Calendar, ChevronLeft,
+  Edit2, Edit3, X, Trophy, Map, Calendar, ChevronLeft,
   ChevronRight, ChevronDown, CheckCircle2, HardHat, Store, Moon, Star,
   PlaneTakeoff, Phone, RefreshCw, Wallet, Menu, Cloud,
   BookOpen, Camera, FileText, Image as ImageIcon, Send, Stethoscope, Upload,
   Cake, Gift, PartyPopper, UserCog, Hourglass, Compass, Megaphone, Headset,
-  MessageCircle, LocateFixed, Timer, Sun, Flame,
-  Zap, Medal, Crown, Check, ScanFace, WifiOff, Clock, IdCard, Palmtree, CalendarDays,
+  MessageCircle, LocateFixed,
+  Medal, Check, ScanFace, WifiOff, Clock, IdCard, Palmtree, CalendarDays,
   Fingerprint, ShieldCheck, Sparkles, ArrowLeft, AlarmClockCheck, Tag,
 } from 'lucide-react'
-import { format, parseISO, differenceInDays } from 'date-fns'
+import { format, differenceInDays } from 'date-fns'
 import { es } from 'date-fns/locale'
 import { toast } from 'sonner'
 import { motion, AnimatePresence, useMotionValue, useTransform, animate as animateMotion } from 'framer-motion'
@@ -25,7 +25,9 @@ import { ensureBirthdayPush, pushSupported } from '@/utils/push'
 import LottiePlayer from '@/components/LottiePlayer'
 import CalendarPicker from '@/components/CalendarPicker'
 import CalendarioMes from '@/components/CalendarioMes'
-import { armarMes, type DiaCal, type MarcaCal, type MotivoCal, type ResumenCal } from '@/utils/analitica'
+import LogrosContenido, { evaluarLogros } from '@/components/Logros'
+import AvisoVersion from '@/components/AvisoVersion'
+import { LOGROS, armarMes, type DiaCal, type Logro, type MarcaCal, type MotivoCal, type ResumenCal } from '@/utils/analitica'
 import OnboardingTour from '@/components/OnboardingTour'
 import PatriaFotocheckOverlay, { isFiestasPatriasMonth } from '@/components/PatriaFotocheckOverlay'
 import CompanyPickerModal, { type CompanyCode } from '@/components/CompanyPickerModal'
@@ -52,7 +54,6 @@ interface PendingAttendance {
   asistencia: Asistencia
   created_at: string
 }
-interface LogroItem   { id: number; emoji: string; titulo: string; desc: string }
 interface VacacionesSaldo {
   dni: string
   trabajador_nombre: string
@@ -152,19 +153,6 @@ function getVisibleArea(area?: string | null) {
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
-
-const TODOS_LOS_LOGROS: LogroItem[] = [
-  { id: 1,  emoji: "⏱️", titulo: "Reloj Suizo",          desc: "Llega puntual 5 días seguidos." },
-  { id: 2,  emoji: "🌅", titulo: "Madrugador",            desc: "Marca tu ingreso antes de las 8:30 AM." },
-  { id: 3,  emoji: "📸", titulo: "Cámara Lista",          desc: "Actualiza tu foto de perfil en el sistema." },
-  { id: 4,  emoji: "🔥", titulo: "Imparable",             desc: "Asistencia perfecta por 30 días seguidos." },
-  { id: 5,  emoji: "💬", titulo: "Comunicador",           desc: "Deja una nota al marcar tu salida 3 veces." },
-  { id: 6,  emoji: "🦉", titulo: "Noctámbulo",            desc: "Marca tu salida después de las 7:00 PM." },
-  { id: 7,  emoji: "⚡", titulo: "Flash",                 desc: "Marca asistencia en menos de 8 seg tras abrir la app." },
-  { id: 8,  emoji: "🥇", titulo: "Pionero",               desc: "Sé uno de los primeros 10 en llegar en el día." },
-  { id: 9,  emoji: "🦸‍♂️", titulo: "Héroe Fin de Semana", desc: "Marca tu asistencia un sábado o domingo." },
-  { id: 10, emoji: "👑", titulo: "Invencible",            desc: "¡100 días consecutivos sin ninguna tardanza!" },
-]
 
 const OBRA_LAT = -12.114859
 const OBRA_LON = -77.026540
@@ -487,58 +475,6 @@ const desbloquearLogro = async (dni: string, logroId: number): Promise<boolean> 
   } catch { return false }
 }
 
-const evaluarLogrosIngreso = async (dni: string, h: number, m: number): Promise<number[]> => {
-  const nuevos: number[] = []
-  try {
-    const hoy = format(new Date(), 'yyyy-MM-dd')
-    const dow = new Date().getDay()
-
-    // Logro 8: Pionero
-    const { count } = await supabase.from('registro_asistencias')
-      .select('*', { count: 'exact', head: true }).eq('fecha', hoy)
-    if ((count || 0) <= 10 && await desbloquearLogro(dni, 8)) nuevos.push(8)
-
-    // Logro 2: Madrugador
-    if ((h + m / 60) <= 8.5 && await desbloquearLogro(dni, 2)) nuevos.push(2)
-
-    // Logro 9: Fin de semana
-    if ((dow === 0 || dow === 6) && await desbloquearLogro(dni, 9)) nuevos.push(9)
-
-    // Historial para logros largos
-    const { data: hist } = await supabase.from('registro_asistencias')
-      .select('fecha, estado_ingreso').eq('dni', dni).order('fecha', { ascending: false }).limit(100)
-
-    if (hist && hist.length >= 5 && hist.slice(0, 5).every((a: { estado_ingreso: string }) => a.estado_ingreso === 'PUNTUAL'))
-      if (await desbloquearLogro(dni, 1)) nuevos.push(1)
-
-    if (hist && hist.length >= 30) {
-      let racha = 1
-      for (let i = 0; i < hist.length - 1; i++) {
-        if (differenceInDays(parseISO(hist[i].fecha), parseISO(hist[i + 1].fecha)) === 1) {
-          racha++; if (racha >= 30) break
-        } else break
-      }
-      if (racha >= 30 && await desbloquearLogro(dni, 4)) nuevos.push(4)
-    }
-
-    if (hist && hist.length === 100 && hist.every((a: { estado_ingreso: string }) => a.estado_ingreso === 'PUNTUAL'))
-      if (await desbloquearLogro(dni, 10)) nuevos.push(10)
-
-  } catch (e) { console.error('Logros ingreso:', e) }
-  return nuevos
-}
-
-const evaluarLogrosSalida = async (dni: string, pais?: string | null): Promise<number[]> => {
-  const nuevos: number[] = []
-  try {
-    if (localHourMinute(pais).hour >= 19 && await desbloquearLogro(dni, 6)) nuevos.push(6)
-    const { count } = await supabase.from('registro_asistencias')
-      .select('*', { count: 'exact', head: true }).eq('dni', dni).not('notas', 'is', null)
-    if ((count || 0) >= 3 && await desbloquearLogro(dni, 5)) nuevos.push(5)
-  } catch (e) { console.error('Logros salida:', e) }
-  return nuevos
-}
-
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
 /** Barra superior común de las pantallas del trabajador (cancela el padding del panel). */
@@ -592,12 +528,6 @@ function MenuButton({ onClick, alert }: { onClick: () => void; alert?: 'amber' |
 const primerNombre = (nombre?: string | null) => {
   const n = (nombre ?? '').trim().split(/\s+/)[0] ?? ''
   return n ? n.charAt(0).toUpperCase() + n.slice(1).toLowerCase() : ''
-}
-
-const LOGRO_ICONS: Record<number, React.ReactNode> = {
-  1: <Timer size={24} />, 2: <Sun size={24} />, 3: <Camera size={24} />, 4: <Flame size={24} />,
-  5: <MessageCircle size={24} />, 6: <Moon size={24} />, 7: <Zap size={24} />, 8: <Medal size={24} />,
-  9: <PartyPopper size={24} />, 10: <Crown size={24} />,
 }
 
 function SheetOverlay({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
@@ -1257,7 +1187,6 @@ export default function EscanerWeb() {
   // Data
   const [perfil, setPerfil]               = useState<Perfil | null>(null)
   const [asistenciaHoy, setAsistenciaHoy] = useState<Asistencia | null>(null)
-  const [unlockedLogros, setUnlockedLogros] = useState<number[]>([])
   const [isLoading, setIsLoading]         = useState(true)
 
   const [isMarkingExit, setIsMarkingExit] = useState(false)
@@ -1291,7 +1220,7 @@ export default function EscanerWeb() {
   const [showObra, setShowObra]             = useState(false)
   const [showExterno, setShowExterno]       = useState(false)
   const [showNocturno, setShowNocturno]     = useState(false)
-  const [achievement, setAchievement]       = useState<LogroItem | null>(null)
+  const [achievement, setAchievement]       = useState<(Logro & { extra: number }) | null>(null)
 
   // Note / remote exit
   const [notaTexto, setNotaTexto]         = useState('')
@@ -1646,8 +1575,8 @@ export default function EscanerWeb() {
           // Con salida marcada el inicio muestra el día cerrado; una nueva huella (u Obra/Externo) abre un reingreso.
           if (ast) setAsistenciaHoy(ast as Asistencia)
 
-          const { data: logs } = await supabase.from('logros_usuarios').select('logro_id').eq('dni', p.dni)
-          if (logs) setUnlockedLogros(logs.map((l: { logro_id: number }) => l.logro_id))
+          // Logros: se revisan solos al abrir (también cuentan las marcas de huella).
+          setTimeout(() => { void evaluarLogros(p).then(ids => festejar(ids, 0)) }, 1500)
         } catch { /* ok */ }
         void syncPendingAttendance(true)
         await cargarVacaciones(p.dni, false)
@@ -1901,14 +1830,12 @@ export default function EscanerWeb() {
     }
   }
 
-  const unlockAndAnimate = (ids: number[]) => {
-    if (!ids.length) return
-    setUnlockedLogros(prev => Array.from(new Set([...prev, ...ids])))
-    setTimeout(() => {
-      const l = TODOS_LOS_LOGROS.find(x => x.id === ids[0])
-      if (l) setAchievement(l)
-    }, 2500)
+  /** Festeja el primer logro nuevo (y cuántos más hubo). */
+  function festejar(ids: number[], espera: number) {
+    const l = LOGROS.find(x => x.id === ids[0])
+    if (l) setTimeout(() => setAchievement({ ...l, extra: ids.length - 1 }), espera)
   }
+  const unlockAndAnimate = (ids: number[]) => festejar(ids, 2500)
 
   // ── Asistencia Remota (Obra / Externo) ────────────────────────────────────
 
@@ -1959,7 +1886,7 @@ export default function EscanerWeb() {
       setAsistenciaHoy(data as Asistencia)
       setShowObra(false); setShowExterno(false); setNotaTexto('')
       toast.success(tipo === 'obra' ? '¡Ingreso en obra registrado!' : '¡Ingreso externo registrado!')
-      unlockAndAnimate(await evaluarLogrosIngreso(perfil.dni, h, m))
+      unlockAndAnimate(await evaluarLogros(perfil))
     } catch (err: any) {
       const code = err?.code
       const msg = String(err?.message ?? '')
@@ -2030,7 +1957,7 @@ export default function EscanerWeb() {
       setShowNocturno(false); setNotaTexto(''); setHoraSeleccionada(null)
       toast.success('¡Turno nocturno registrado!')
       const { hour: h, minute: m } = localHourMinute(perfil.pais)
-      unlockAndAnimate(await evaluarLogrosIngreso(perfil.dni, h, m))
+      unlockAndAnimate(await evaluarLogros(perfil))
     } catch (err: any) {
       const code = err?.code
       const msg = String(err?.message ?? '')
@@ -2086,7 +2013,7 @@ export default function EscanerWeb() {
 
       setAsistenciaHoy({ ...asistenciaHoy, hora_salida: now })
       toast.success('¡Salida registrada exitosamente!')
-      unlockAndAnimate(await evaluarLogrosSalida(perfil.dni, perfil.pais))
+      unlockAndAnimate(await evaluarLogros(perfil))
     } catch (err: any) {
       if (err.code === 1) toast.error('Activa el GPS para marcar salida.')
       else toast.error(`Error: ${err.message}`)
@@ -2108,7 +2035,7 @@ export default function EscanerWeb() {
         await supabase.from('registro_asistencias').update({ notas: final, hora_salida: ahora }).eq('id', asistenciaHoy.id)
         setAsistenciaHoy({ ...asistenciaHoy, hora_salida: ahora, notas: final })
         toast.success('¡Salida remota registrada!')
-        unlockAndAnimate(await evaluarLogrosSalida(perfil.dni, perfil.pais))
+        unlockAndAnimate(await evaluarLogros(perfil))
       } else {
         const final = asistenciaHoy.notas ? `${asistenciaHoy.notas}\n${notaTexto.trim()}` : notaTexto.trim()
         await supabase.from('registro_asistencias').update({ notas: final }).eq('id', asistenciaHoy.id)
@@ -2155,10 +2082,7 @@ export default function EscanerWeb() {
       toast.success('¡Foto actualizada!')
 
       const desbloqueado = await desbloquearLogro(perfil.dni, 3)
-      if (desbloqueado) {
-        setUnlockedLogros(prev => [...prev, 3])
-        setTimeout(() => setAchievement(TODOS_LOS_LOGROS.find(l => l.id === 3)!), 500)
-      }
+      if (desbloqueado) festejar([3], 500)
     } catch (err: any) {
       toast.error(`Error al subir foto: ${err.message}`)
     } finally { setUploadingPhoto(false) }
@@ -3351,61 +3275,15 @@ export default function EscanerWeb() {
                 onBack={() => setShowLogros(false)}
               />
 
-              <div className="rounded-2xl border p-4 mb-4" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
-                <p className="flex items-baseline gap-1.5">
-                  <span className="text-[28px] font-bold leading-none" style={{ color: 'var(--text-1)' }}>{unlockedLogros.length}</span>
-                  <span className="text-sm" style={{ color: 'var(--text-2)' }}>de {TODOS_LOS_LOGROS.length} insignias desbloqueadas</span>
-                </p>
-                <div className="w-full h-1.5 rounded-full overflow-hidden mt-3" style={{ background: 'var(--surface-2)' }}>
-                  <motion.div className="h-full rounded-full"
-                    style={{ background: 'var(--gold)' }}
-                    initial={{ width: 0 }}
-                    animate={{ width: `${(unlockedLogros.length / TODOS_LOS_LOGROS.length) * 100}%` }}
-                    transition={{ duration: 0.8, ease: 'easeOut', delay: 0.15 }}
-                  />
-                </div>
-              </div>
-
-              <div className="overflow-y-auto scrollbar-hide flex-1 pb-4 space-y-3">
-                {TODOS_LOS_LOGROS.map((logro, i) => {
-                  const unlocked = unlockedLogros.includes(logro.id)
-                  return (
-                    <motion.div
-                      key={logro.id}
-                      className="flex items-center p-4 rounded-2xl border transition-all"
-                      style={{
-                        background:   unlocked ? 'var(--surface)' : 'var(--surface-2)',
-                        borderColor:  'var(--border)',
-                      }}
-                      initial={{ opacity: 0, y: 12 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: i * 0.04 }}
-                    >
-                      <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 border"
-                        style={{
-                          background:  unlocked ? 'var(--gold-light)' : 'var(--surface)',
-                          borderColor: unlocked ? 'rgba(217,119,6,0.3)' : 'var(--border)',
-                          color: unlocked ? 'var(--gold)' : 'var(--text-3)',
-                        }}>
-                        {unlocked ? LOGRO_ICONS[logro.id] : <Lock size={18} />}
-                      </div>
-                      <div className="ml-4 flex-1">
-                        <h4 className="font-semibold text-[15px]" style={{ color: unlocked ? 'var(--text-1)' : 'var(--text-3)' }}>
-                          {logro.titulo}
-                        </h4>
-                        <p className="text-xs font-medium mt-0.5 leading-snug" style={{ color: unlocked ? 'var(--text-2)' : 'var(--text-3)' }}>
-                          {logro.desc}
-                        </p>
-                      </div>
-                      {unlocked && <CheckCircle2 size={20} className="ml-2 shrink-0" style={{ color: 'var(--green)' }} />}
-                    </motion.div>
-                  )
-                })}
+              <div className="overflow-y-auto scrollbar-hide flex-1 pb-4">
+                {perfil && <LogrosContenido perfil={perfil} onNuevos={ids => festejar(ids, 0)} />}
               </div>
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      <AvisoVersion />
 
       {/* ── Achievement Modal ─────────────────────────────────────────────── */}
       <AnimatePresence>
@@ -3440,9 +3318,15 @@ export default function EscanerWeb() {
               <h2 className="text-4xl font-bold text-white mb-3" style={{ fontFamily: 'Sora, sans-serif' }}>
                 {achievement.titulo}
               </h2>
-              <p className="text-base mb-10 max-w-xs" style={{ color: 'rgba(255,255,255,0.65)' }}>
+              <p className="text-base max-w-xs" style={{ color: 'rgba(255,255,255,0.65)' }}>
                 {achievement.desc}
               </p>
+              {achievement.extra > 0 && (
+                <p className="text-sm font-bold mt-2" style={{ color: '#FBBF24' }}>
+                  y {achievement.extra === 1 ? '1 logro más: míralo' : `${achievement.extra} logros más: míralos`} en Logros
+                </p>
+              )}
+              <div className="mb-10" />
 
               <motion.button
                 onClick={() => setAchievement(null)}
