@@ -32,6 +32,9 @@ const fechaLarga = (f: string) => `${DIAS_LARGO[diaSemana(f) - 1]} ${num(f)} de 
 const rango = (a: string, b: string) => a === b ? `${num(a)} ${mesCorto(a)}` : a.slice(0, 7) === b.slice(0, 7) ? `${num(a)} – ${num(b)} ${mesCorto(b)}` : `${num(a)} ${mesCorto(a)} – ${num(b)} ${mesCorto(b)}`
 const diasDe = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000) + 1
 const jornada = (min: number | null) => min == null ? null : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`
+/** 7 min · 1 h · 14 h 58 min (corto: +7m · +14h, para la celda). */
+const dur = (min: number) => min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${String(min % 60).padStart(2, '0')} min` : ''}`
+const durCorta = (min: number) => min < 60 ? `+${min}m` : `+${Math.floor(min / 60)}h`
 const limiteTexto = (min: number) => `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`
 
 function hora(iso: string, tz: string) {
@@ -91,7 +94,7 @@ export default function CalendarioMes({ dias, resumen, hoy, tz, mesClave }: { di
           </div>
         )}
         <div className="grid grid-cols-4 gap-2">
-          {([['P', resumen.puntual, 'A tiempo', null], ['T', resumen.tarde, 'Tarde', resumen.minTarde ? `${resumen.minTarde} min` : null],
+          {([['P', resumen.puntual, 'A tiempo', null], ['T', resumen.tarde, 'Tarde', resumen.minTarde ? dur(resumen.minTarde) : null],
             ['F', resumen.faltas, 'Falta', null], ['LIC', resumen.conMotivo, 'Con motivo', null]] as const).map(([e, n, l, sub]) => (
             <div key={l} className="rounded-2xl px-2 py-2.5 min-w-0" style={{ background: ESTADO_CAL[e].bg }}>
               <p className="text-xl font-extrabold leading-tight tabular-nums" style={{ color: ESTADO_CAL[e].fg }}>{n}</p>
@@ -115,7 +118,7 @@ export default function CalendarioMes({ dias, resumen, hoy, tz, mesClave }: { di
             const esHoy = d.fecha === hoy
             const finde = diaSemana(d.fecha) > 5
             const futuro = d.fecha > hoy
-            const label = `${fechaLarga(d.fecha)}${e ? `: ${e.label}` : ''}${d.minTarde ? `, ${d.minTarde} min tarde` : ''}${d.sinSalida ? ', sin salida' : ''}`
+            const label = `${fechaLarga(d.fecha)}${e ? `: ${e.label}` : ''}${d.minTarde ? `, ${dur(d.minTarde)} tarde` : ''}${d.sinSalida ? ', sin salida' : ''}`
             return (
               <button key={d.fecha} disabled={!e} onClick={() => setSel(d)} aria-label={label}
                 className="relative aspect-square rounded-[14px] flex flex-col items-center justify-center gap-px text-sm font-bold tabular-nums transition-transform active:scale-95 disabled:active:scale-100"
@@ -125,7 +128,7 @@ export default function CalendarioMes({ dias, resumen, hoy, tz, mesClave }: { di
                   boxShadow: esHoy ? (e ? '0 0 0 2px #2563EB' : 'inset 0 0 0 2px #2563EB') : undefined,
                 }}>
                 <span className="leading-none">{num(d.fecha)}</span>
-                {d.estado === 'T' && d.minTarde ? <span className="text-[9.5px] font-extrabold leading-none">+{d.minTarde}m</span>
+                {d.estado === 'T' && d.minTarde ? <span className="text-[9.5px] font-extrabold leading-none">{durCorta(d.minTarde)}</span>
                   : e ? <e.Icon size={12} strokeWidth={2.4} />
                   : esHoy ? <span className="w-[5px] h-[5px] rounded-full" style={{ background: '#2563EB' }} /> : null}
                 {d.sinSalida && <span className="absolute top-1 right-1 w-[7px] h-[7px] rounded-full" style={{ background: '#F59E0B', boxShadow: '0 0 0 2px var(--surface)' }} />}
@@ -164,7 +167,7 @@ function textosFila(f: DiaCal[], tz: string): [string, string] {
   if (e === 'P' || e === 'T') {
     const p = d.presencias, ult = p[p.length - 1]
     const salida = ult.hora_salida ? hora(ult.hora_salida, tz) : 'sin salida'
-    const partes = [d.minTarde ? `${d.minTarde} min tarde` : null, origenTexto(p[0].notas), d.sinSalida ? 'olvidaste la salida' : jornada(d.jornadaMin),
+    const partes = [d.minTarde ? `${dur(d.minTarde)} tarde` : null, origenTexto(p[0].notas), d.sinSalida ? 'olvidaste la salida' : jornada(d.jornadaMin),
       p.length > 1 ? `${p.length - 1} reingreso${p.length > 2 ? 's' : ''}` : null]
     return [`${hora(p[0].hora_ingreso, tz)} → ${salida}`, partes.filter(Boolean).join(' · ')]
   }
@@ -244,7 +247,7 @@ function Detalle({ d, tz, onCerrar }: { d: DiaCal; tz: string; onCerrar: () => v
           </div>
         )}
         {e === 'T' && d.limite != null && !!d.minTarde && (
-          <Nota bg="#FEF2F2" fg="#991B1B" Icon={Clock}>Tu hora límite es <b>{limiteTexto(d.limite)}</b> ({d.limite === LIMITE.obra ? 'obra' : 'oficina'}). Llegaste {d.minTarde} {d.minTarde === 1 ? 'minuto' : 'minutos'} después.</Nota>
+          <Nota bg="#FEF2F2" fg="#991B1B" Icon={Clock}>Tu hora límite es <b>{limiteTexto(d.limite)}</b> ({d.limite === LIMITE.obra ? 'obra' : 'oficina'}). Llegaste {d.minTarde === 1 ? '1 minuto' : d.minTarde < 60 ? `${d.minTarde} minutos` : dur(d.minTarde)} después.</Nota>
         )}
         {d.sinSalida && <Nota bg="#FFFBEB" fg="#92400E">No marcaste la salida este día.</Nota>}
       </>
@@ -282,7 +285,7 @@ function Detalle({ d, tz, onCerrar }: { d: DiaCal; tz: string; onCerrar: () => v
         <span className="self-center w-10 h-[5px] rounded-full" style={{ background: 'var(--border)' }} aria-hidden />
         <div>
           <p className="text-[19px] font-extrabold" style={{ color: 'var(--text-1)' }}>{fechaLarga(d.fecha)}</p>
-          <div className="mt-2"><Pill e={e} extra={e === 'T' && d.minTarde ? ` · ${d.minTarde} min` : undefined} /></div>
+          <div className="mt-2"><Pill e={e} extra={e === 'T' && d.minTarde ? ` · ${dur(d.minTarde)}` : undefined} /></div>
         </div>
         {cuerpo}
         <button onClick={onCerrar} className="h-12 rounded-2xl border text-sm font-bold" style={{ borderColor: 'var(--border)', color: 'var(--text-1)' }}>Cerrar</button>
