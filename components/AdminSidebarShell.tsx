@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { supabase } from '@/utils/supabase/client'
+import { esNavidad } from '@/components/Navidad'
 
 type SidebarItem = {
   key: string
@@ -235,7 +236,10 @@ function SidebarBody({ groups, open, onToggle, pathname, onNavigate, reloj, mobi
     <>
       {/* Marca */}
       <div className={`flex items-center gap-2.5 px-3.5 pt-3.5 pb-2.5 ${open ? '' : 'justify-center px-0'}`}>
-        <img src="/ruag-logo.png" alt="RUAG" className="h-9 w-9 shrink-0 rounded-[10px] object-cover ring-1 ring-slate-200 dark:ring-slate-700" />
+        <span className="relative shrink-0">
+          <img src="/ruag-logo.png" alt="RUAG" className="h-9 w-9 shrink-0 rounded-[10px] object-cover ring-1 ring-slate-200 dark:ring-slate-700" />
+          {esNavidad() && <img src="/navidad/gorro.webp" alt="" aria-hidden className="absolute w-8 h-auto -rotate-[20deg] pointer-events-none" style={{ left: -11, top: -15 }} />}
+        </span>
         {open && (
           <>
             <div className="min-w-0 flex-1">

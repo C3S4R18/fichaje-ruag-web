@@ -30,6 +30,7 @@ import MapGL, {
   Marker, NavigationControl, FullscreenControl, type MapRef
 } from 'react-map-gl/mapbox'
 import 'mapbox-gl/dist/mapbox-gl.css'
+import { esNavidad, BannerNavidad, GorraNieve } from '@/components/Navidad'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -560,6 +561,7 @@ function FiltroSelect({ label, value, onChange, options }: { label: string; valu
 
 function KpiBand({ r, esHoy, onSinMarcar }: { r: Resumen; esHoy: boolean; onSinMarcar: () => void }) {
   const pct = (n: number, d: number) => (d ? Math.round((n * 100) / d) : 0)
+  const nieve = esNavidad()
   const segmentos = [
     { n: r.puntual, c: 'bg-emerald-500', l: 'puntual', dot: 'text-emerald-500' },
     { n: r.tarde, c: 'bg-red-500', l: 'tarde', dot: 'text-red-500' },
@@ -582,7 +584,8 @@ function KpiBand({ r, esHoy, onSinMarcar }: { r: Resumen; esHoy: boolean; onSinM
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 xl:[grid-template-columns:minmax(300px,1.6fr)_repeat(var(--kc),minmax(0,1fr))] gap-3"
       style={{ ['--kc' as any]: chicas.length }}>
-      <div className={`${CARD} col-span-2 sm:col-span-3 xl:col-span-1 px-4 sm:px-[18px] py-4 flex flex-col gap-2.5 min-w-0`}>
+      <div className={`${CARD} relative col-span-2 sm:col-span-3 xl:col-span-1 px-4 sm:px-[18px] py-4 flex flex-col gap-2.5 min-w-0`}>
+        {nieve && <GorraNieve />}
         <div className="flex items-baseline justify-between gap-2">
           <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{esHoy ? 'Marcaron hoy' : 'Marcaron'}</p>
           <p className="text-xs text-slate-500 dark:text-slate-400">{pct(r.marcaron, r.total)}% del equipo</p>
@@ -607,12 +610,13 @@ function KpiBand({ r, esHoy, onSinMarcar }: { r: Resumen; esHoy: boolean; onSinM
       {chicas.map(c => {
         const inner = (
           <>
+            {nieve && <GorraNieve />}
             <span className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400"><span className={`w-2 h-2 rounded-[3px] ${c.color}`} />{c.label}</span>
             <span className="text-[28px] font-extrabold tracking-tight tabular-nums leading-none text-slate-900 dark:text-white">{c.n}</span>
             <span className={`text-xs ${c.dosLineas ? 'line-clamp-2' : 'truncate'} ${c.onClick && !c.dosLineas ? 'text-blue-600 dark:text-blue-400 font-semibold' : 'text-slate-500 dark:text-slate-400'}`}>{c.sub}</span>
           </>
         )
-        const cls = `${CARD} hidden sm:flex flex-col gap-1.5 px-[18px] py-4 min-w-0 text-left`
+        const cls = `${CARD} relative hidden sm:flex flex-col gap-1.5 px-[18px] py-4 min-w-0 text-left`
         return c.onClick
           ? <button key={c.label} onClick={c.onClick} className={`${cls} hover:border-blue-300 dark:hover:border-blue-500/50 transition-colors`}>{inner}</button>
           : <div key={c.label} className={cls}>{inner}</div>
@@ -685,6 +689,8 @@ export default function AdminDashboard() {
   const [showFechaPicker, setShowFechaPicker] = useState(false)
   const [isDark, setIsDark]               = useState(false)
   const [mounted, setMounted]             = useState(false)
+  const [navOculto, setNavOculto]         = useState<string | null>(null)
+  useEffect(() => { setNavOculto(localStorage.getItem('ruag-navidad-oculto')) }, [])
   const [modoEdicion, setModoEdicion]     = useState(false)
   const [vistaActual, setVistaActual]     = useState<'lista' | 'mapa'>('lista')
   const mapRef = useRef<MapRef | null>(null)
@@ -1785,6 +1791,13 @@ Se quita ${rango} y esos días vuelve a salir sin marcar.`)) return
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Saludo de fiestas (1 dic – 6 ene). La X lo oculta hasta mañana en esta computadora. */}
+      {esNavidad() && navOculto !== format(new Date(), 'yyyy-MM-dd') && (
+        <div className="max-w-[1600px] mx-auto w-full px-4 sm:px-6 lg:px-7 pt-5">
+          <BannerNavidad onOcultar={() => { const k = format(new Date(), 'yyyy-MM-dd'); localStorage.setItem('ruag-navidad-oculto', k); setNavOculto(k) }} />
+        </div>
+      )}
 
       <main className="@container max-w-[1600px] mx-auto w-full px-4 sm:px-6 lg:px-7 py-5 flex flex-col gap-4">
         <KpiBand r={resumen} esHoy={esHoy} onSinMarcar={() => { setVistaActual('lista'); setFiltroEstado('SIN MARCAR') }} />

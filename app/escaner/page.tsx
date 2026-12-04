@@ -26,6 +26,7 @@ import LottiePlayer from '@/components/LottiePlayer'
 import CalendarPicker from '@/components/CalendarPicker'
 import CalendarioMes from '@/components/CalendarioMes'
 import LogrosContenido, { evaluarLogros } from '@/components/Logros'
+import { esNavidad, CabeceraNavidad, BarraNavidad, HoyNavidad, GorraNieve, Luces, PieNavidad, FondoBandaNavidad, Img, ROJO_TEXTO } from '@/components/Navidad'
 import AvisoVersion from '@/components/AvisoVersion'
 import { LOGROS, armarMes, type DiaCal, type Logro, type MarcaCal, type MotivoCal, type ResumenCal } from '@/utils/analitica'
 import OnboardingTour from '@/components/OnboardingTour'
@@ -485,6 +486,7 @@ function ScreenTopBar({ title, subtitle, icon, onBack, right }: {
   onBack: () => void
   right?: React.ReactNode
 }) {
+  if (esNavidad()) return <BarraNavidad title={title} subtitle={subtitle} icon={icon} onBack={onBack} right={right} volver={<ChevronLeft size={24} />} />
   return (
     <div
       className="-mx-5 -mt-[calc(env(safe-area-inset-top)+16px)] mb-5 flex items-center gap-3 border-b pl-1 pr-4 pb-2.5 pt-[calc(env(safe-area-inset-top)+6px)]"
@@ -2351,11 +2353,15 @@ export default function EscanerWeb() {
               className="relative h-full w-[84vw] max-w-[340px] rounded-r-[28px] overflow-hidden flex flex-col"
               style={{ background: 'var(--surface)', boxShadow: '24px 0 60px rgba(15,23,42,0.22)', x: drawerX, touchAction: 'pan-y' }}
             >
-              {/* Cabecera: quién eres y cómo está la app */}
-              <div className="pl-5 pr-4 pb-3.5 pt-[calc(env(safe-area-inset-top)+12px)] border-b" style={{ borderColor: 'var(--surface-2)' }}>
+              {/* Cabecera: quién eres y cómo está la app (en Navidad: luces arriba y gorro en la foto) */}
+              <div className={`relative overflow-hidden pl-5 pr-4 pb-3.5 ${esNavidad() ? 'pt-[calc(env(safe-area-inset-top)+38px)]' : 'pt-[calc(env(safe-area-inset-top)+12px)]'} border-b`} style={{ borderColor: 'var(--surface-2)', background: esNavidad() ? 'linear-gradient(180deg, var(--red-light), var(--surface))' : undefined }}>
+                {esNavidad() && <Luces className="absolute inset-x-0" style={{ top: 'env(safe-area-inset-top)' }} focos={5} caida={9} retraso={150} alto={32} />}
                 <div className="flex items-start gap-3">
+                  <div className="relative shrink-0">
                   <div className="w-[52px] h-[52px] rounded-2xl overflow-hidden shrink-0 flex items-center justify-center text-lg font-bold text-white" style={{ background: 'linear-gradient(135deg, #2563EB, #7C3AED)' }}>
                     {profilePhotoSrc ? <img src={profilePhotoSrc} alt="" className="w-full h-full object-cover" /> : (perfil ? getInitials(perfil.nombres) : '')}
+                  </div>
+                  {esNavidad() && <img src="/navidad/gorro.webp" alt="" aria-hidden className="absolute w-10 h-auto -rotate-[20deg] pointer-events-none" style={{ left: -14, top: -20 }} />}
                   </div>
                   <div className="min-w-0 flex-1 pt-0.5">
                     <p className="text-base font-bold leading-snug line-clamp-2" style={{ color: 'var(--text-1)' }}>{perfil?.nombres}</p>
@@ -2442,17 +2448,24 @@ export default function EscanerWeb() {
         const abrirObra = () => { setNotaTexto(''); setShowObra(true) }
         const abrirExterno = () => { setNotaTexto(''); setShowExterno(true) }
         const abrirNocturno = () => { setNotaTexto(''); setHoraSeleccionada(null); setShowNocturno(true) }
+        const navidad = esNavidad(ahora)
+        const fechaInicio = format(ahora, "EEEE d 'de' MMMM", { locale: es }).replace(/^./, (c) => c.toUpperCase())
+        const botonMenu = <MenuButton onClick={() => setShowSideMenu(true)} alert={hasPendingOfflineEntry ? 'amber' : !isOnline ? 'red' : null} />
         return (
-        <div className="w-full max-w-sm mx-auto flex flex-col gap-4 min-h-screen px-5 pt-6 pb-8 relative z-10">
+        <div className={`w-full max-w-sm mx-auto flex flex-col ${navidad ? 'gap-[22px]' : 'gap-4'} min-h-screen px-5 pt-6 pb-8 relative z-10`}>
 
-          {/* Encabezado */}
+          {/* Encabezado (en Navidad: cabecera roja con luces y nieve; las tarjetas montan sobre la nieve) */}
+          {navidad ? (
+            <div className="-mb-[44px]"><CabeceraNavidad saludo={`Hola, ${primerNombre(perfil.nombres)}`} fecha={fechaInicio} boton={botonMenu} /></div>
+          ) : (
           <div className="flex items-center gap-3">
-            <MenuButton onClick={() => setShowSideMenu(true)} alert={hasPendingOfflineEntry ? 'amber' : !isOnline ? 'red' : null} />
+            {botonMenu}
             <div className="min-w-0">
               <h1 className="text-[22px] font-bold tracking-tight truncate" style={{ color: 'var(--text-1)' }}>Hola, {primerNombre(perfil.nombres)}</h1>
-              <p className="text-sm" style={{ color: 'var(--text-2)' }}>{format(ahora, "EEEE d 'de' MMMM", { locale: es }).replace(/^./, (c) => c.toUpperCase())}</p>
+              <p className="text-sm" style={{ color: 'var(--text-2)' }}>{fechaInicio}</p>
             </div>
           </div>
+          )}
 
           <HoyCard
             entrada={asistenciaHoy}
@@ -2481,6 +2494,7 @@ export default function EscanerWeb() {
                 : rankingHoy.posicion ? `de ${rankingHoy.total} en oficina`
                 : rankingHoy.total === 1 ? 'ya marcó en oficina' : 'ya marcaron en oficina'}
               onClick={() => router.push('/ranking')}
+              adorno={navidad ? <Img n="gorro" w={60} style={{ right: -12, top: -24, transform: 'rotate(14deg)' }} /> : null}
             />
             <DatoTile
               titulo="Vacaciones"
@@ -2490,11 +2504,13 @@ export default function EscanerWeb() {
               detalle={vacacionesSaldo ? (pendingDisplay === 1 ? 'día pendiente' : 'días pendientes')
                 : loadingVacaciones ? 'cargando…' : !isOnline ? 'sin conexión' : 'Saldo aún no cargado por RRHH'}
               onClick={() => setShowVacations(true)}
+              adorno={navidad ? <Img n="acebo" w={52} style={{ right: -10, top: -16, transform: 'rotate(16deg)' }} /> : null}
             />
           </div>
 
           {/* Sin cumpleaños ni feriados cercanos la sección no aparece. */}
           {proximos.length > 0 && <ProximoCard items={proximos} />}
+          {navidad && <><div className="flex-1" /><PieNavidad /></>}
         </div>
         )
       })()}
@@ -2537,17 +2553,18 @@ export default function EscanerWeb() {
           >
             {isFiestasPatriasMonth() && <PatriaFotocheckOverlay />}
             <div className="relative">
-              <div className="relative h-[132px] p-[18px] flex items-start justify-between" style={{ background: 'linear-gradient(135deg, #0F172A 0%, #1E293B 55%, #1E3A8A 100%)' }}>
-                <div className="absolute inset-0" style={{ background: 'repeating-linear-gradient(135deg, rgba(255,255,255,0.05) 0 1px, transparent 1px 14px)' }} />
+              <div className={`relative ${esNavidad() ? 'h-[150px] pt-[34px]' : 'h-[132px] pt-[18px]'} px-[18px] pb-[18px] flex items-start justify-between`} style={{ background: 'linear-gradient(135deg, #0F172A 0%, #1E293B 55%, #1E3A8A 100%)' }}>
+                {esNavidad() ? <FondoBandaNavidad /> : <div className="absolute inset-0" style={{ background: 'repeating-linear-gradient(135deg, rgba(255,255,255,0.05) 0 1px, transparent 1px 14px)' }} />}
                 <div className="relative">
                   <p className="text-xl font-extrabold tracking-[0.15em] text-white">{(perfil.empresa || 'RUAG').toUpperCase()}</p>
                   <p className="text-[10px] font-semibold tracking-[0.16em]" style={{ color: 'rgba(255,255,255,0.6)' }}>FOTOCHECK DIGITAL</p>
                 </div>
-                <span className="relative inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold border" style={{ background: 'rgba(16,185,129,0.16)', borderColor: 'rgba(110,231,183,0.35)', color: '#A7F3D0' }}>
+                <span className="relative inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold border" style={esNavidad() ? { background: 'rgba(255,255,255,0.16)', borderColor: 'rgba(255,255,255,0.35)', color: '#fff' } : { background: 'rgba(16,185,129,0.16)', borderColor: 'rgba(110,231,183,0.35)', color: '#A7F3D0' }}>
                   <span className="w-[7px] h-[7px] rounded-full" style={{ background: '#34D399' }} /> Vigente
                 </span>
               </div>
-              <div className="relative -mt-16 px-[18px] flex flex-col items-center">
+              <div className={`relative ${esNavidad() ? '-mt-[60px]' : '-mt-16'} px-[18px] flex flex-col items-center`}>
+                {esNavidad() && <img src="/navidad/acebo.webp" alt="" aria-hidden className="absolute z-10 w-[50px] h-auto rotate-[18deg] pointer-events-none" style={{ left: 'calc(50% + 30px)', top: -16 }} />}
                 <button
                   onClick={() => setShowProfileEditor(true)}
                   aria-label="Editar perfil"
@@ -2591,7 +2608,7 @@ export default function EscanerWeb() {
             })()}
 
             {/* Franja viva: colores en movimiento + hora en segundos (una captura no se mueve). */}
-            <div className="holo-strip mt-[18px] h-[46px] px-3 flex items-center justify-center gap-2 border-t" style={{ borderColor: 'var(--border)' }}>
+            <div className={`holo-strip ${esNavidad() ? 'holo-navidad' : ''} mt-[18px] h-[46px] px-3 flex items-center justify-center gap-2 border-t`} style={{ borderColor: 'var(--border)' }}>
               <ShieldCheck size={16} style={{ color: '#047857' }} aria-hidden />
               <span className="text-[11px] font-bold tracking-[0.12em] whitespace-nowrap" style={{ color: '#047857' }}>VÁLIDO HOY</span>
               <span className="text-[13px] font-semibold tabular-nums whitespace-nowrap" style={{ color: 'var(--text-1)' }}>{validoHoy}</span>
@@ -3528,9 +3545,11 @@ function HoyCard({ entrada, isOnline, pais, detalleEspera, marcandoSalida, onObr
       <IdCard size={18} aria-hidden /> Ver fotocheck
     </motion.button>
   )
+  const navidad = esNavidad()
   return (
-    <section className={cardClass} style={cardStyle} aria-live="polite">
-      <p className="text-[11px] font-bold tracking-[0.12em]" style={{ color: TEXTO_DETALLE }}>HOY</p>
+    <section className={`${cardClass} relative`} style={cardStyle} aria-live="polite">
+      {navidad && <GorraNieve />}
+      {navidad ? <HoyNavidad /> : <p className="text-[11px] font-bold tracking-[0.12em]" style={{ color: TEXTO_DETALLE }}>HOY</p>}
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={estado}
@@ -3613,15 +3632,16 @@ function HoyCard({ entrada, isOnline, pais, detalleEspera, marcandoSalida, onObr
             </HoyFila>
           ) : (
             <>
-              <HoyFila fondo="var(--blue-light)" tinte="var(--blue)" icono={<Fingerprint size={30} strokeWidth={1.7} aria-hidden />}>
+              <HoyFila fondo={navidad ? 'var(--red-light)' : 'var(--blue-light)'} tinte={navidad ? '#DC2626' : 'var(--blue)'} icono={<Fingerprint size={30} strokeWidth={1.7} aria-hidden />}>
                 <p className="text-base font-semibold text-balance" style={{ color: 'var(--text-1)' }}>Marca tu ingreso con tu huella</p>
                 <p className="text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>Pon tu dedo en el equipo de la entrada. Aparecerá aquí al instante.</p>
               </HoyFila>
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-[7px] text-[13px] font-semibold" style={{ background: 'var(--blue-light)', color: 'var(--blue)' }}>
+                <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-[7px] text-[13px] font-semibold" style={navidad ? { background: 'var(--green-light)', color: '#047857' } : { background: 'var(--blue-light)', color: 'var(--blue)' }}>
                   <span className="pulse-dot" aria-hidden /> Esperando tu huella
                 </span>
-                {detalleEspera && <span className="text-xs text-right" style={{ color: TEXTO_DETALLE }}>{detalleEspera}</span>}
+                {detalleEspera ? <span className="text-xs text-right" style={{ color: TEXTO_DETALLE }}>{detalleEspera}</span>
+                  : navidad && <img src="/navidad/regalos.webp" alt="" aria-hidden className="w-[84px] h-auto -my-2 pointer-events-none" />}
               </div>
               <AvisoHuella icono={<ScanFace size={16} aria-hidden />} pequeno>
                 El rostro solo abre la puerta. La asistencia se marca con la huella.
@@ -3689,11 +3709,16 @@ function SemanaCard({ dias, isOnline, onVerHistorial }: { dias: DiaSemana[] | nu
   const lista: DiaSemana[] = dias ?? ['L', 'M', 'M', 'J', 'V'].map((letra) => ({ letra, fecha: letra, estado: 'vacio' as const }))
   const registrados = (dias ?? []).filter((d) => d.estado === 'puntual' || d.estado === 'tardanza').length
   const puntuales = (dias ?? []).filter((d) => d.estado === 'puntual').length
+  const navidad = esNavidad()
   return (
-    <section className={cardClass} style={cardStyle}>
+    <section className={`${cardClass} relative ${navidad ? 'pt-7' : ''}`} style={cardStyle}>
+      {navidad && <><GorraNieve /><Luces className="absolute left-14 right-14 -top-1" focos={5} caida={10} desborde={0} retraso={900} alto={30} /></>}
       <div className="flex items-center justify-between">
-        <p className="text-[15px] font-semibold" style={{ color: 'var(--text-1)' }}>Esta semana</p>
-        <button onClick={onVerHistorial} className="h-9 px-1 text-[13px] font-semibold" style={{ color: 'var(--blue)' }}>Ver historial</button>
+        <p className="flex items-center gap-2.5 text-[15px] font-semibold" style={{ color: 'var(--text-1)' }}>
+          {navidad && <span className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: 'var(--red-light)', color: ROJO_TEXTO }} aria-hidden><CalendarDays size={20} /></span>}
+          Esta semana
+        </p>
+        <button onClick={onVerHistorial} className="h-9 px-1 text-[13px] font-semibold" style={{ color: navidad ? ROJO_TEXTO : 'var(--blue)' }}>Ver historial</button>
       </div>
       <div className="grid grid-cols-5 gap-1.5 text-center">
         {lista.map((d, i) => {
@@ -3727,16 +3752,17 @@ function SemanaCard({ dias, isOnline, onVerHistorial }: { dias: DiaSemana[] | nu
   )
 }
 
-function DatoTile({ titulo, icono, tinte, fondo, valor, detalle, onClick }: {
-  titulo: string; icono: React.ReactNode; tinte: string; fondo: string; valor: string | null; detalle: string; onClick: () => void
+function DatoTile({ titulo, icono, tinte, fondo, valor, detalle, onClick, adorno }: {
+  titulo: string; icono: React.ReactNode; tinte: string; fondo: string; valor: string | null; detalle: string; onClick: () => void; adorno?: React.ReactNode
 }) {
   return (
     <motion.button
       onClick={onClick}
-      className="rounded-[20px] border p-4 flex flex-col gap-2.5 text-left"
+      className="relative rounded-[20px] border p-4 flex flex-col gap-2.5 text-left"
       style={cardStyle}
       whileTap={{ scale: 0.98 }}
     >
+      {adorno}
       <span className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: fondo, color: tinte }} aria-hidden>{icono}</span>
       <span className="text-[13px] font-semibold" style={{ color: 'var(--text-2)' }}>{titulo}</span>
       {valor !== null ? (

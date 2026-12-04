@@ -168,3 +168,18 @@ input[type="file"], textarea { font-size: 16px; -webkit-appearance: none; }
 .holo-strip { background: linear-gradient(100deg, #EFF6FF, #ECFDF5, #F5F3FF, #FDF2F8, #EFF6FF); background-size: 300% 100%; animation: holo 6s linear infinite; }
 @keyframes holo { from { background-position: 0% 50%; } to { background-position: 300% 50%; } }
 @media (prefers-reduced-motion: reduce) { .holo-strip { animation: none; } }
+
+/* ── Navidad (components/Navidad.tsx): luces que se encienden y titilan, nieve que cae, figuras que se mecen ── */
+@keyframes nav-encender { from { opacity: 0 } to { opacity: 1 } }
+@keyframes nav-titilar { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+@keyframes nav-caer { from { transform: translate3d(0, -12px, 0) } to { transform: translate3d(16px, 250px, 0) } }
+@keyframes nav-mecer { 0%, 100% { transform: rotate(0) } 50% { transform: rotate(-3deg) } }
+.nav-luz { opacity: 0; animation: nav-encender 260ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+.nav-brillo { animation: nav-titilar 2.6s ease-in-out infinite; }
+.nav-copo { position: absolute; top: 0; border-radius: 9999px; background: #fff; animation: nav-caer linear infinite; }
+.nav-mecer { animation: nav-mecer 3.2s ease-in-out infinite; transform-origin: 50% 100%; }
+@media (prefers-reduced-motion: reduce) {
+  .nav-luz { animation: none; opacity: 1; }
+  .nav-brillo, .nav-copo, .nav-mecer { animation: none; }
+}
+.holo-navidad { background: linear-gradient(100deg, #FEF2F2, #ECFDF5, #FFFBEB, #FEF2F2); background-size: 300% 100%; }
