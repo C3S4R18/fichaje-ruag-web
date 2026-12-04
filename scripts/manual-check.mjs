@@ -15,6 +15,8 @@ assert.equal(estadoManual('obra', '07:36', false), 'TARDANZA')
 assert.equal(estadoManual('oficina', '09:05', false), 'PUNTUAL')
 assert.equal(estadoManual('externo', '09:06', false), 'TARDANZA')
 assert.equal(estadoManual('oficina', '15:00', true), 'PUNTUAL')
+assert.equal(estadoManual('nocturno', '22:30', false), 'PUNTUAL') // nocturno no tiene límite
+assert.equal(estadoManual('nocturno', '09:30', false), 'PUNTUAL')
 
 // Jornada y turno de noche
 assert.equal(saleAlDiaSiguiente('07:30', '17:00'), false)
@@ -29,6 +31,10 @@ assert.equal(notaManual('obra', ' Obra Chilca ', 'Sin celular'), 'Ingreso en: Ob
 assert.equal(notaManual('obra', '', 'Sin celular'), 'Ingreso en: Obra [Manual RRHH: Sin celular]')
 assert.equal(notaManual('externo', 'Cliente', 'Otro'), 'Marcación Externa: Cliente [Manual RRHH: Otro]')
 assert.equal(notaManual('oficina', '', 'Falla del equipo'), '[Manual RRHH: Falla del equipo]')
+assert.equal(notaManual('nocturno', ' Guardia Chilca ', 'Sin celular'), 'Turno Nocturno: Guardia Chilca [Manual RRHH: Sin celular]')
+assert.equal(notaManual('nocturno', '', 'Olvidó marcar'), 'Turno Nocturno [Manual RRHH: Olvidó marcar]')
+assert.ok(notaManual('nocturno', '', 'x').startsWith('Turno Nocturno')) // así lo reconocen el panel, Analítica y las apps
+assert.ok(!esDeOficina(notaManual('nocturno', '', 'x')))
 assert.ok(esManual(notaManual('oficina', '', 'x')))
 assert.ok(!esDeOficina(notaManual('oficina', '', 'x'))) // lo manual no entra al ranking
 

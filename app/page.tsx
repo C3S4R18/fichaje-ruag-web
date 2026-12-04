@@ -2500,6 +2500,7 @@ const TIPOS_MANUAL: { key: TipoManual; label: string; hint: string; Icon: typeof
   { key: 'oficina', label: 'Oficina', hint: 'Puntual 9:05', Icon: Building2 },
   { key: 'obra',    label: 'Obra',    hint: 'Puntual 7:35', Icon: HardHat },
   { key: 'externo', label: 'Externo', hint: 'Puntual 9:05', Icon: MapPin },
+  { key: 'nocturno', label: 'Nocturno', hint: 'Sin límite', Icon: Moon },
 ]
 
 /** Origen legible de un registro: «Obra · Chilca (manual)», «Huella · Oficina»… */
@@ -2746,7 +2747,7 @@ function ModalAsistenciaManual({ onClose, onSuccess }: { onClose: () => void; on
           {modo === 'ingreso' ? (<>
             <div>
               <p className={lbl}>Tipo</p>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {TIPOS_MANUAL.map(({ key, label, hint, Icon }) => (
                   <button key={key} aria-pressed={tipo === key} onClick={() => setTipo(key)} className={opt(tipo === key)}>
                     <span className="flex items-center gap-1.5 text-sm font-bold"><Icon size={15} className={`shrink-0 max-[359px]:hidden ${tipo === key ? 'text-blue-600' : 'text-slate-500'}`} />{label}</span>
@@ -2758,7 +2759,7 @@ function ModalAsistenciaManual({ onClose, onSuccess }: { onClose: () => void; on
             {tipo !== 'oficina' && (
               <div>
                 <p className={lbl}>{tipo === 'obra' ? 'Lugar' : 'Lugar o detalle'} <span className="normal-case tracking-normal font-semibold">Opcional</span></p>
-                <input value={lugar} onChange={e => setLugar(e.target.value)} maxLength={120} placeholder={tipo === 'obra' ? 'Ej. Obra Chilca' : 'Ej. Reunión con cliente'} className={campo} />
+                <input value={lugar} onChange={e => setLugar(e.target.value)} maxLength={120} placeholder={tipo === 'obra' ? 'Ej. Obra Chilca' : tipo === 'nocturno' ? 'Ej. Guardia en Obra Chilca' : 'Ej. Reunión con cliente'} className={campo} />
               </div>
             )}
             <div>

@@ -66,9 +66,9 @@ Next.js 16 / React 19 / Tailwind v4 / framer-motion / anime.js, desplegado en Ve
 - La columna derecha del inicio depende del ancho disponible (`@container` en `<main>`, `@min-[1250px]`), así se oculta si la barra está abierta en pantallas de 1440.
 - **Asistencia manual** (`ModalAsistenciaManual` en `app/page.tsx`, lógica en `utils/manual.ts`, prueba `node scripts/manual-check.mjs`): segundo ítem de la barra, para quien no pudo marcar (sin celular, olvido, falla del equipo).
   - Trabajador → muestra lo que ya tiene ese día (por `fecha`). Con ingreso sin salida ofrece «Registrar salida» sobre ese registro (PATCH, no crea otro).
-  - Nuevo ingreso: Oficina/Externo puntual hasta 9:05, Obra hasta 7:35, reingreso siempre puntual. Salida opcional; si es más temprano que el ingreso, es del día siguiente. Sin fechas ni horas futuras.
+  - Nuevo ingreso: Oficina/Externo puntual hasta 9:05, Obra hasta 7:35, **Nocturno** (dic 2026, pedido de RRHH) y reingreso siempre puntual. Tipos en 4 columnas (2×2 en celular). Salida opcional; si es más temprano que el ingreso, es del día siguiente. Sin fechas ni horas futuras.
   - Horas en el reloj del país del trabajador (`isoLocal`), nunca el de la computadora (el registro manual antiguo usaba `new Date('yyyy-MM-dd').setHours`, que corría el día).
-  - Nota: `Ingreso en: <lugar> [Manual RRHH: <motivo>]` (Obra), `Marcación Externa: …` (Externo) o `[Manual RRHH: …]` (Oficina). La lista muestra la etiqueta MANUAL (`esManual`). Lo manual no entra al ranking; una salida manual sobre un registro de oficina suma ` [OFICINA]` para que siga en el ranking.
+  - Nota: `Ingreso en: <lugar> [Manual RRHH: <motivo>]` (Obra), `Marcación Externa: …` (Externo), `Turno Nocturno[: lugar] [Manual RRHH: …]` (Nocturno) o `[Manual RRHH: …]` (Oficina). La lista muestra la etiqueta MANUAL (`esManual`). Lo manual no entra al ranking; una salida manual sobre un registro de oficina suma ` [OFICINA]` para que siga en el ranking.
 
 ## Reglas de diseño
 

@@ -1,6 +1,6 @@
 // Asistencia manual del panel RRHH (lógica pura, probada en scripts/manual-check.mjs).
 
-export type TipoManual = 'oficina' | 'obra' | 'externo'
+export type TipoManual = 'oficina' | 'obra' | 'externo' | 'nocturno'
 export const MOTIVOS_MANUAL = ['Sin celular', 'Olvidó marcar', 'Falla del equipo'] as const
 export const TAG_MANUAL = '[Manual RRHH'
 
@@ -26,9 +26,9 @@ export function isoLocal(dateKey: string, hhmm: string, timeZone: string, diasEx
 
 const minutos = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m }
 
-/** Misma regla que la app: Obra puntual hasta 7:35, Oficina/Externo hasta 9:05; un reingreso siempre es puntual. */
+/** Misma regla que la app: Obra puntual hasta 7:35, Oficina/Externo hasta 9:05; reingreso y turno nocturno siempre puntual. */
 export function estadoManual(tipo: TipoManual, hhmm: string, esReingreso: boolean): 'PUNTUAL' | 'TARDANZA' {
-  if (esReingreso) return 'PUNTUAL'
+  if (esReingreso || tipo === 'nocturno') return 'PUNTUAL'
   return minutos(hhmm) <= (tipo === 'obra' ? 7 * 60 + 35 : 9 * 60 + 5) ? 'PUNTUAL' : 'TARDANZA'
 }
 
@@ -44,12 +44,13 @@ export function jornadaTexto(min: number): string {
   return m ? `${h} h ${m} min` : `${h} h`
 }
 
-/** Nota con el prefijo que ya reconocen el panel y las apps (Obra / Externo) + la marca manual. */
+/** Nota con el prefijo que ya reconocen el panel y las apps (Obra / Externo / Turno Nocturno) + la marca manual. */
 export function notaManual(tipo: TipoManual, lugar: string, motivo: string): string {
   const tag = `${TAG_MANUAL}: ${motivo.trim()}]`
   const l = lugar.trim()
   if (tipo === 'obra') return `Ingreso en: ${l || 'Obra'} ${tag}`
   if (tipo === 'externo') return `Marcación Externa: ${l || 'Externo'} ${tag}`
+  if (tipo === 'nocturno') return l ? `Turno Nocturno: ${l} ${tag}` : `Turno Nocturno ${tag}`
   return l ? `${l} ${tag}` : tag
 }
 
