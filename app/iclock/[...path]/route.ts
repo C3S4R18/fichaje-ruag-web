@@ -1,6 +1,9 @@
 import { createClient } from '@supabase/supabase-js'
-import { NextRequest } from 'next/server'
-import { DEFAULT_COUNTRY, localDateKey, officeStatusForCountry } from '@/utils/countries'
+import { after, NextRequest } from 'next/server'
+import { avisoMarca, MARCA_VIEJA_MS } from '@/utils/avisos'
+import { enviarAviso } from '@/utils/avisos-envio'
+import { DEFAULT_COUNTRY, localDateKey, officeStatusForCountry, timezoneOf } from '@/utils/countries'
+import { nombrePropio } from '@/utils/texto'
 import { decidirMarcacion, dnisCandidatos, parseAttlog, type Marca } from '@/utils/zkteco'
 
 /**
@@ -109,5 +112,18 @@ async function registrarMarca(marca: Marca) {
     })
     if (error) throw error
   }
+  if ((decision === 'ingreso' || decision === 'salida') && Date.now() - marca.at.getTime() < MARCA_VIEJA_MS) {
+    // Después de responder al equipo: el aviso no demora la marca.
+    after(() => avisarMarca(perfil, fecha, decision, marca.at, Boolean(ultimo?.hora_salida)))
+  }
   return decision
+}
+
+async function avisarMarca(perfil: { dni: string; nombres_completos: string; pais: string | null }, fecha: string, decision: 'ingreso' | 'salida', at: Date, reingreso: boolean) {
+  let jornadaMin = 0
+  if (decision === 'salida') {
+    const { data } = await supabaseAdmin.from('registro_asistencias').select('hora_ingreso, hora_salida').eq('dni', perfil.dni).eq('fecha', fecha)
+    for (const r of data ?? []) if (r.hora_salida) jornadaMin += Math.max(0, Math.round((Date.parse(r.hora_salida) - Date.parse(r.hora_ingreso)) / 60000))
+  }
+  await enviarAviso([perfil.dni], avisoMarca({ decision, at, nombre: nombrePropio(perfil.nombres_completos), zona: timezoneOf(perfil.pais), reingreso, jornadaMin }))
 }

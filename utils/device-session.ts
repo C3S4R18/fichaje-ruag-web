@@ -54,6 +54,10 @@ export async function isCurrentDeviceSession(dni: string) {
   return payload.active !== false
 }
 
+export function getDeviceSessionToken() {
+  return store().get(SESSION_TOKEN_KEY)
+}
+
 export function hasDeviceSessionToken() {
   return Boolean(store().get(SESSION_TOKEN_KEY))
 }

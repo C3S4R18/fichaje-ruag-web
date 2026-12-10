@@ -1,4 +1,4 @@
-import { supabase } from '@/utils/supabase/client'
+import { getDeviceSessionToken } from '@/utils/device-session'
 
 const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || ''
 
@@ -20,25 +20,39 @@ export function pushSupported(): boolean {
   )
 }
 
-/**
- * Registra el service worker, pide permiso si hace falta, crea la suscripcion Web Push
- * y la guarda en Supabase para avisos de cumpleanos y recordatorios de salida.
- *
- * @param dni del trabajador
- * @param promptIfNeeded si es true, pide permiso al usuario; si es false, solo suscribe cuando ya está concedido.
- */
-export async function ensureBirthdayPush(dni: string, promptIfNeeded = false): Promise<boolean> {
-  if (!pushSupported() || !VAPID_PUBLIC_KEY || !dni) return false
-  try {
-    const registration = await navigator.serviceWorker.register('/sw.js')
-    await navigator.serviceWorker.ready
+/** iPhone/iPad en Safari sin instalar: Web Push solo funciona desde la pantalla de inicio (iOS 16.4+). */
+function iphoneSinInstalar(): boolean {
+  if (typeof window === 'undefined') return false
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+  const instalada = window.matchMedia?.('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
+  return ios && !instalada
+}
 
+/** Para la tarjeta «Activa tus avisos». `activo` y `no` = no mostrar nada. */
+export function estadoAvisos(): 'activo' | 'pendiente' | 'bloqueado' | 'iphone' | 'no' {
+  if (iphoneSinInstalar()) return 'iphone'
+  if (!pushSupported() || !VAPID_PUBLIC_KEY) return 'no'
+  if (Notification.permission === 'granted') return 'activo'
+  return Notification.permission === 'denied' ? 'bloqueado' : 'pendiente'
+}
+
+/**
+ * Registra el service worker, pide permiso si hace falta, crea la suscripción Web Push y la guarda
+ * con /api/avisos/registrar (exige la sesión activa del DNI). Avisos: huella, almuerzo, cumpleaños y vacaciones.
+ *
+ * @param promptIfNeeded true solo tras un toque del usuario (los navegadores bloquean el permiso pedido solo).
+ */
+export async function activarAvisos(dni: string, promptIfNeeded = false): Promise<boolean> {
+  const sesion = getDeviceSessionToken()
+  if (!pushSupported() || !VAPID_PUBLIC_KEY || !dni || !sesion) return false
+  try {
     if (Notification.permission === 'denied') return false
     if (Notification.permission === 'default') {
       if (!promptIfNeeded) return false
-      const permission = await Notification.requestPermission()
-      if (permission !== 'granted') return false
+      if ((await Notification.requestPermission()) !== 'granted') return false
     }
+    const registration = await navigator.serviceWorker.register('/sw.js')
+    await navigator.serviceWorker.ready
 
     let subscription = await registration.pushManager.getSubscription()
     if (!subscription) {
@@ -47,21 +61,12 @@ export async function ensureBirthdayPush(dni: string, promptIfNeeded = false): P
         applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as BufferSource,
       })
     }
-
-    const json = subscription.toJSON()
-    if (!json.endpoint) return false
-
-    await supabase.from('push_subscriptions').upsert(
-      {
-        dni,
-        endpoint: json.endpoint,
-        subscription: json,
-        platform: 'web',
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'endpoint' }
-    )
-    return true
+    const res = await fetch('/api/avisos/registrar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dni, sesion, plataforma: 'web', subscription: subscription.toJSON() }),
+    })
+    return res.ok
   } catch {
     return false
   }

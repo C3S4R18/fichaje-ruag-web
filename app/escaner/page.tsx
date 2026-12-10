@@ -11,7 +11,7 @@ import {
   Cake, Gift, PartyPopper, UserCog, Hourglass, Compass, Megaphone, Headset,
   MessageCircle, LocateFixed,
   Medal, Check, ScanFace, WifiOff, Clock, IdCard, Palmtree, CalendarDays,
-  Fingerprint, ShieldCheck, Sparkles, ArrowLeft, AlarmClockCheck, Tag,
+  Fingerprint, ShieldCheck, Sparkles, ArrowLeft, AlarmClockCheck, Tag, Bell, UtensilsCrossed,
 } from 'lucide-react'
 import { format, differenceInDays } from 'date-fns'
 import { es } from 'date-fns/locale'
@@ -21,7 +21,7 @@ import { animate, stagger } from 'animejs'
 import type { AnimationParams, JSAnimation } from 'animejs'
 import { supabase } from '@/utils/supabase/client'
 import { activateDeviceSession, clearWorkerSession, hasDeviceSessionToken, isCurrentDeviceSession } from '@/utils/device-session'
-import { ensureBirthdayPush, pushSupported } from '@/utils/push'
+import { activarAvisos, estadoAvisos } from '@/utils/push'
 import LottiePlayer from '@/components/LottiePlayer'
 import CalendarPicker from '@/components/CalendarPicker'
 import CalendarioMes from '@/components/CalendarioMes'
@@ -185,7 +185,7 @@ const PROFILE_PHOTO_DATA_KEY = 'RUAG_PROFILE_PHOTO_DATA'
 const BIRTHDAY_PROMPT_SNOOZE_KEY = 'RUAG_BIRTHDAY_PROMPT_SNOOZE_UNTIL'
 const BIRTHDAY_PROMPT_LEGACY_SKIP_KEY = 'RUAG_BIRTHDAY_PROMPT_SKIPPED'
 const BIRTHDAY_PROMPT_SNOOZE_MS = 2 * 60 * 1000
-const WORKER_PUSH_PERMISSION_PROMPTED_KEY = 'RUAG_WORKER_PUSH_PERMISSION_PROMPTED'
+const AVISOS_AHORA_NO_KEY = 'RUAG_AVISOS_AHORA_NO'
 
 // ─── Utils ────────────────────────────────────────────────────────────────────
 
@@ -1307,8 +1307,8 @@ export default function EscanerWeb() {
       store.remove(BIRTHDAY_PROMPT_SNOOZE_KEY)
       store.remove(BIRTHDAY_PROMPT_LEGACY_SKIP_KEY)
       toast.success('¡Fecha de cumpleaños guardada! 🎂')
-      // Activa el aviso push del cumpleaños (pide permiso si hace falta).
-      void ensureBirthdayPush(perfil.dni, true)
+      // Activa los avisos (pide permiso si hace falta: viene de un toque).
+      void activarAvisos(perfil.dni, true)
     } catch (e: any) {
       toast.error(e?.message || 'No se pudo guardar tu cumpleaños')
     } finally {
@@ -1697,15 +1697,9 @@ export default function EscanerWeb() {
     return () => window.clearTimeout(timeoutId)
   }, [perfil?.dni, perfil?.fecha_cumpleanos, showBirthdayPrompt])
 
-  // Mantiene viva la suscripcion Web Push para cumpleanos y recordatorios de salida.
+  // Con el permiso ya dado, renueva la suscripción de avisos (el permiso se pide en «Activa tus avisos»).
   useEffect(() => {
-    if (!perfil?.dni) return
-    const shouldPrompt =
-      pushSupported() &&
-      Notification.permission === 'default' &&
-      store.get(WORKER_PUSH_PERMISSION_PROMPTED_KEY) !== '1'
-    if (shouldPrompt) store.set(WORKER_PUSH_PERMISSION_PROMPTED_KEY, '1')
-    void ensureBirthdayPush(perfil.dni, shouldPrompt)
+    if (perfil?.dni) void activarAvisos(perfil.dni, false)
   }, [perfil?.dni])
 
   useEffect(() => {
@@ -2466,6 +2460,8 @@ export default function EscanerWeb() {
             </div>
           </div>
           )}
+
+          <TarjetaAvisos dni={perfil.dni} />
 
           <HoyCard
             entrada={asistenciaHoy}
@@ -3509,6 +3505,62 @@ const origenIngreso = (notas?: string | null) => {
 const cardClass = 'anime-dash-card rounded-3xl border p-[18px] flex flex-col gap-3.5'
 const cardStyle = { background: 'var(--surface)', borderColor: 'var(--border)' } as const
 const TEXTO_DETALLE = '#64748B' // gris con contraste suficiente sobre blanco
+
+/** «Activa tus avisos» (lienzo «Notificaciones reales»): se va cuando el permiso queda dado. «Ahora no» la oculta 7 días. */
+function TarjetaAvisos({ dni }: { dni: string }) {
+  // Solo se dibuja en el navegador (el inicio aparece después de leer el perfil guardado).
+  const [estado, setEstado] = useState(() => (Number(store.get(AVISOS_AHORA_NO_KEY) ?? 0) > Date.now() ? 'no' : estadoAvisos()))
+  const [activando, setActivando] = useState(false)
+  if (estado === 'activo' || estado === 'no') return null
+
+  const activar = async () => {
+    setActivando(true)
+    const ok = await activarAvisos(dni, true)
+    setActivando(false)
+    setEstado(estadoAvisos())
+    if (ok) toast.success('Avisos activados')
+    else if (Notification.permission === 'granted') toast.error('No se pudieron activar. Revisa tu conexión e intenta otra vez.')
+  }
+  const ahoraNo = () => { store.set(AVISOS_AHORA_NO_KEY, String(Date.now() + 7 * 864e5)); setEstado('no') }
+  const chips = [
+    { t: 'Tu huella', i: <Fingerprint size={14} aria-hidden />, bg: '#ECFDF5', c: '#047857' },
+    { t: 'Almuerzo', i: <UtensilsCrossed size={14} aria-hidden />, bg: '#FFF7ED', c: '#C2410C' },
+    { t: 'Cumpleaños', i: <Cake size={14} aria-hidden />, bg: '#FDF2F8', c: '#BE185D' },
+    { t: 'Vacaciones', i: <Palmtree size={14} aria-hidden />, bg: '#F5F3FF', c: '#6D28D9' },
+  ]
+  return (
+    <section className={cardClass} style={{ ...cardStyle, borderColor: '#BFDBFE', background: 'linear-gradient(180deg, var(--blue-light) 0%, var(--surface) 70%)' }}>
+      <div className="flex items-center gap-3">
+        <span className="w-11 h-11 shrink-0 rounded-[14px] flex items-center justify-center text-white" style={{ background: '#2563EB' }}><Bell size={22} aria-hidden /></span>
+        <div className="min-w-0">
+          <p className="text-base font-extrabold" style={{ color: 'var(--text-1)' }}>Activa tus avisos</p>
+          <p className="text-[13px]" style={{ color: 'var(--text-2)' }}>Te avisamos aunque la app esté cerrada.</p>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {chips.map((x) => (
+          <span key={x.t} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-bold" style={{ background: x.bg, color: x.c }}>{x.i}{x.t}</span>
+        ))}
+      </div>
+      {estado === 'pendiente' ? (
+        <>
+          <motion.button onClick={activar} disabled={activando} whileTap={{ scale: 0.97 }}
+            className="h-12 rounded-[14px] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-70" style={{ background: '#2563EB' }}>
+            {activando ? <Loader2 className="animate-spin" size={18} /> : <Bell size={18} aria-hidden />} Activar avisos
+          </motion.button>
+          <p className="text-xs text-center" style={{ color: TEXTO_DETALLE }}>Tu navegador te pedirá permiso. Puedes quitarlo cuando quieras.</p>
+        </>
+      ) : (
+        <p className="text-[13px] leading-snug rounded-[14px] px-3 py-2.5" style={{ background: 'var(--surface-2)', color: 'var(--text-2)' }}>
+          {estado === 'iphone'
+            ? <>En iPhone, primero agrega la app a tu pantalla de inicio: <b>Compartir → Agregar a inicio</b>. Ábrela desde ese ícono y toca «Activar avisos».</>
+            : <>Bloqueaste los avisos en este navegador. Actívalos en la configuración del sitio (el candado junto a la dirección) y vuelve a abrir la app.</>}
+        </p>
+      )}
+      <button onClick={ahoraNo} className="self-center h-11 px-3 text-[13px] font-semibold" style={{ color: TEXTO_DETALLE }}>Ahora no</button>
+    </section>
+  )
+}
 
 function HoyFila({ fondo, tinte, icono, children }: { fondo: string; tinte: string; icono: React.ReactNode; children: React.ReactNode }) {
   return (
