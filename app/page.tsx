@@ -277,21 +277,45 @@ function dateKeysBetween(startKey: string, endKey: string) {
   return keys
 }
 
+const esPresente = (r: AsistenciaRecord) => r.estado_ingreso === 'PUNTUAL' || r.estado_ingreso === 'TARDANZA'
+
+/** El primer ingreso del día decide puntual o tarde; los siguientes del mismo DNI y fecha son reingresos y guardan `_primero`. */
+function marcarReingresos(records: AsistenciaRecord[]): AsistenciaRecord[] {
+  const primero = new Map<string, AsistenciaRecord>()
+  for (const r of records) {
+    if (!esPresente(r)) continue
+    const k = `${r.dni}|${r.fecha}`
+    const p = primero.get(k)
+    if (!p || Date.parse(r.hora_ingreso) < Date.parse(p.hora_ingreso)) primero.set(k, r)
+  }
+  return records.map(r => {
+    const p = esPresente(r) ? primero.get(`${r.dni}|${r.fecha}`) : undefined
+    return p && p !== r ? { ...r, _primero: p } : r
+  })
+}
+
+// Un reingreso se ordena como su primer ingreso y queda justo debajo de él.
+const tramoDe = (r: AsistenciaRecord): AsistenciaRecord => r._primero ?? r
+const mismaPersona = (x: AsistenciaRecord, y: AsistenciaRecord) =>
+  String(tramoDe(x).dni).localeCompare(String(tramoDe(y).dni)) || new Date(x.hora_ingreso).getTime() - new Date(y.hora_ingreso).getTime()
+
 function sortRecordsByStatus(records: AsistenciaRecord[]) {
-  return [...records].sort((a, b) => {
+  return [...records].sort((x, y) => {
+    const a = tramoDe(x), b = tramoDe(y)
     const byState = (STATUS_PRIORITY[a.estado_ingreso] ?? 9) - (STATUS_PRIORITY[b.estado_ingreso] ?? 9)
     if (byState !== 0) return byState
-    return new Date(b.hora_ingreso).getTime() - new Date(a.hora_ingreso).getTime()
+    return new Date(b.hora_ingreso).getTime() - new Date(a.hora_ingreso).getTime() || mismaPersona(x, y)
   })
 }
 
 function sortRecordsForRange(records: AsistenciaRecord[]) {
-  return [...records].sort((a, b) => {
+  return [...records].sort((x, y) => {
+    const a = tramoDe(x), b = tramoDe(y)
     const byDate = String(a.fecha).localeCompare(String(b.fecha))
     if (byDate !== 0) return byDate
     const byState = (STATUS_PRIORITY[a.estado_ingreso] ?? 9) - (STATUS_PRIORITY[b.estado_ingreso] ?? 9)
     if (byState !== 0) return byState
-    return new Date(a.hora_ingreso).getTime() - new Date(b.hora_ingreso).getTime()
+    return new Date(a.hora_ingreso).getTime() - new Date(b.hora_ingreso).getTime() || mismaPersona(x, y)
   })
 }
 
@@ -347,6 +371,7 @@ const ESTADO_UI: Record<string, { label: string; cls: string; dot: string }> = {
   PERMISO:           { label: 'Permiso',         dot: 'bg-amber-500',   cls: 'text-amber-700 bg-amber-50 dark:text-amber-300 dark:bg-amber-500/15' },
   'OTRO MOTIVO':     { label: 'Otro motivo',     dot: 'bg-slate-500',   cls: 'text-slate-700 bg-slate-100 dark:text-slate-200 dark:bg-slate-800' },
   'SIN MARCAR':      { label: 'Sin marcar',      dot: 'bg-slate-400',   cls: 'text-slate-600 bg-slate-100 dark:text-slate-300 dark:bg-slate-800' },
+  REINGRESO:         { label: 'Reingreso',       dot: 'bg-sky-500',     cls: 'text-sky-700 bg-sky-50 dark:text-sky-300 dark:bg-sky-500/15' },
 }
 
 // Para «3 vacaciones · 2 licencia · 1 descanso» en la tarjeta Con motivo.
@@ -1197,7 +1222,7 @@ export default function AdminDashboard() {
       (filtroArea === 'TODAS' || a.area === filtroArea) &&
       (filtroEmpresa === 'TODAS' || (filtroEmpresa === 'SIN' ? !a.empresa : a.empresa === filtroEmpresa))
   }
-  const base = useMemo(() => asistencias.filter(pasaFiltros), [asistencias, busqueda, filtroArea, filtroEmpresa])
+  const base = useMemo(() => marcarReingresos(asistencias).filter(pasaFiltros), [asistencias, busqueda, filtroArea, filtroEmpresa])
   const baseSinMarcar = useMemo(() => sinMarcarRows.filter(pasaFiltros), [sinMarcarRows, busqueda, filtroArea, filtroEmpresa])
   // Hoy, quienes no marcaron pero tienen motivo (vacaciones, descanso, licencia...): se ven debajo de «Sin marcar».
   const baseConMotivo = useMemo(() => {
@@ -1209,11 +1234,11 @@ export default function AdminDashboard() {
 
   const filtradas = useMemo(() => {
     if (filtroEstado === 'SIN MARCAR') return baseSinMarcar
-    return sortRecordsByStatus(base.filter(a => filtroEstado === 'TODOS' || a.estado_ingreso === filtroEstado))
+    return sortRecordsByStatus(base.filter(a => filtroEstado === 'TODOS' || (a.estado_ingreso === filtroEstado && !a._primero)))
   }, [base, baseSinMarcar, filtroEstado])
 
   const tabsEstado = useMemo(() => {
-    const n = (e: string) => base.filter(a => a.estado_ingreso === e).length
+    const n = (e: string) => base.filter(a => a.estado_ingreso === e && !a._primero).length
     const tabs = [
       { id: 'TODOS', label: 'Todos', n: base.length },
       { id: 'PUNTUAL', label: 'Puntuales', n: n('PUNTUAL') },
@@ -1436,7 +1461,7 @@ export default function AdminDashboard() {
     const rows: any[][] = [["FECHA","DNI","APELLIDOS Y NOMBRES","ÁREA","INGRESO","ESTADO","SALIDA","DURACIÓN","NOTA","MAPA"]]
     data.forEach(r => {
       const d = extraerDetalleNota(r.notas)
-      rows.push([r.fecha, r.dni, ord(r.nombres_completos), String(r.area || '').toUpperCase(), r._motivo ? '—' : tt(r.hora_ingreso, r.estado_ingreso), r._motivo?.etiqueta?.toUpperCase() ?? r.estado_ingreso,
+      rows.push([r.fecha, r.dni, ord(r.nombres_completos), String(r.area || '').toUpperCase(), r._motivo ? '—' : tt(r.hora_ingreso, r.estado_ingreso), r._motivo?.etiqueta?.toUpperCase() ?? (r._primero ? 'REINGRESO' : r.estado_ingreso),
         r.hora_salida ? tt(r.hora_salida) : '—', calcHoras(r.hora_ingreso, r.hora_salida),
         d.tieneNota ? d.textoLimpio : '—',
         d.contieneGPS && d.coordenadas ? `http://maps.google.com/?q=${d.coordenadas}` : '—'])
@@ -1470,7 +1495,7 @@ export default function AdminDashboard() {
         setExportando(true); toast.loading('Descargando...', { id: 'dl' })
         const data = await loadRangeDataset(exportDesde, exportHasta)
         toast.dismiss('dl')
-        const ok = exportarExcel(sortRecordsForRange(data), `RUAG_${exportDesde}_AL_${exportHasta}`)
+        const ok = exportarExcel(sortRecordsForRange(marcarReingresos(data)), `RUAG_${exportDesde}_AL_${exportHasta}`)
         if (ok) { toast.success(`${data.length} registros`); setShowExportar(false) }
       }
     } catch { toast.dismiss('dl'); toast.error('Error al exportar') } finally { setExportando(false) }
@@ -3095,7 +3120,8 @@ function FotocheckRow({ data, esHoy, modoEdicion, onActualizar, onCambiarEstado,
   const nota = extraerDetalleNota(data.notas)
   const origen = ORIGEN_UI[origenDe(data.notas)]
   const OIcon = origen.Icon
-  const estadoBase = ESTADO_UI[data.estado_ingreso] ?? ESTADO_UI['SIN MARCAR']
+  const esReingreso = !!data._primero
+  const estadoBase = esReingreso ? ESTADO_UI.REINGRESO : ESTADO_UI[data.estado_ingreso] ?? ESTADO_UI['SIN MARCAR']
   const estadoUi = data._motivo?.etiqueta ? { ...estadoBase, label: data._motivo.etiqueta } : estadoBase
   const horas = esPresencia ? calcHoras(data.hora_ingreso, data.hora_salida) : '—'
   const esOtroPais = Boolean(data.pais) && data.pais !== DEFAULT_COUNTRY
@@ -3104,7 +3130,7 @@ function FotocheckRow({ data, esHoy, modoEdicion, onActualizar, onCambiarEstado,
   const puedeEditarRegistro = modoEdicion && !esSinMarca && (!esSintetica || esInasistencia || esDescansoMedico)
   const horaIngreso = esPresencia ? horaEnPais(data.hora_ingreso, data.pais) : '—'
   const horaSalida = data.hora_salida && esPresencia ? horaEnPais(data.hora_salida, data.pais) : null
-  const colorEntrada = isPuntual ? 'text-emerald-700 dark:text-emerald-400' : esPresencia ? 'text-red-700 dark:text-red-400' : 'text-slate-400'
+  const colorEntrada = esReingreso ? 'text-slate-800 dark:text-slate-100' : isPuntual ? 'text-emerald-700 dark:text-emerald-400' : esPresencia ? 'text-red-700 dark:text-red-400' : 'text-slate-400'
   const subEntrada = !esPresencia ? null
     : saleHoy ? 'entró ayer'
     : entroAyer ? 'sale mañana'
@@ -3144,7 +3170,7 @@ function FotocheckRow({ data, esHoy, modoEdicion, onActualizar, onCambiarEstado,
             </p>
           )}
           <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-            {esPresencia && <span className="lg:hidden"><OIcon size={12} className="inline -mt-0.5 mr-1" style={{ color: origen.color }} />{origen.label}{manual ? ' · manual' : ''}{saleHoy ? ' · entró ayer' : ''} · </span>}
+            {esPresencia && <span className="lg:hidden"><OIcon size={12} className="inline -mt-0.5 mr-1" style={{ color: origen.color }} />{origen.label}{manual ? ' · manual' : ''}{esReingreso ? ' · reingreso' : ''}{saleHoy ? ' · entró ayer' : ''} · </span>}
             <span className="hidden sm:inline lg:inline">{data.dni} · </span>{nombrePropio(data.area)}
           </p>
         </div>
@@ -3170,7 +3196,7 @@ function FotocheckRow({ data, esHoy, modoEdicion, onActualizar, onCambiarEstado,
 
       {/* Estado */}
       <div role="cell" className="hidden lg:block">
-        {puedeEditarRegistro && esPresencia ? (
+        {puedeEditarRegistro && esPresencia && !esReingreso ? (
           <button onClick={() => onCambiarEstado(data.id, data.estado_ingreso)} title="Cambiar entre puntual y tardanza"
             className={`${pill} ${estadoUi.cls} ring-1 ring-slate-300 dark:ring-slate-600 hover:ring-blue-400`}>
             <span className={`w-1.5 h-1.5 rounded-full ${estadoUi.dot}`} />{estadoUi.label} ⇄
